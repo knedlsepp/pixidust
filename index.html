@@ -144,6 +144,7 @@
       <div class="row">
         <input type="search" id="q" placeholder="Search packages …" style="min-width:180px">
         <label>Type <select id="kind"><option value="">all</option><option value="conda">conda</option><option value="pypi">PyPI</option></select></label>
+        <label title="Which newer versions count: any, only within the same major version, or only within the same major.minor">Updates <select id="bump"><option value="">any</option><option value="minor">minor &amp; patch</option><option value="patch">patch only</option></select></label>
         <label class="needs-manifest hidden">Dependencies <select id="dir"><option value="">all</option><option value="direct">direct</option><option value="transitive">transitive</option></select></label>
         <label>Sort <select id="sort">
           <option value="date">oldest first</option>
@@ -158,7 +159,7 @@
       </div>
       <div class="legend">
         <span><i style="background:var(--locked)"></i>locked version (release date)</span>
-        <span><i style="background:var(--latest)"></i>latest version</span>
+        <span><i style="background:var(--latest)"></i><span id="latestlegend">latest version</span></span>
         <span><i style="background:var(--current)"></i>locked = latest</span>
         <span><i style="background:var(--unknown)"></i>latest unknown</span>
         <span><em>italic</em> = PyPI</span>
@@ -399,7 +400,7 @@ function collectDeps() {
 }
 
 function mkDep(o) {
-  return Object.assign({ channel: null, subdir: null, upstream: null, lockedDate: null, latestVersion: null, latestDate: null, note: "", direct: null }, o);
+  return Object.assign({ channel: null, subdir: null, upstream: null, lockedDate: null, latestVersion: null, latestDate: null, latestAny: null, candidates: null, note: "", direct: null }, o);
 }
 function tsToMs(t) { let x = Number(t); if (!x) return null; if (x < 1e11) x *= 1000; return x; }
 
@@ -676,22 +677,25 @@ async function analyse() {
           if (vers.length) {
             const stable = vers.filter((v) => !isPre(v));
             const pickFrom = stable.length ? stable : vers;
-            d.latestVersion = pickFrom.reduce((a, b) => (cmpVer(a, b) >= 0 ? a : b));
-            d.latestDate = hist.dates[d.latestVersion];
+            d.latestAny = pickFrom.reduce((a, b) => (cmpVer(a, b) >= 0 ? a : b));
+            d.candidates = Object.fromEntries(pickFrom.map((v) => [v, hist.dates[v]]));
             if (!d.lockedDate) {
               const k = vers.find((v) => sameVer(v, d.version));
               if (k) d.lockedDate = hist.dates[k];
             }
           } else if (hist.latestOnly) {
-            d.latestVersion = hist.latestOnly.v; d.latestDate = hist.latestOnly.t;
+            d.latestAny = hist.latestOnly.v; d.candidates = { [hist.latestOnly.v]: hist.latestOnly.t };
           }
         } else d.note ||= "not found in channel";
       } else if (d.kind === "pypi") {
         const info = await pypiInfo(d.name);
         if (info) {
           const rel = info.releases || {};
-          d.latestVersion = info.info.version;
-          d.latestDate = firstUpload(rel[d.latestVersion]);
+          d.latestAny = info.info.version;
+          d.candidates = { [d.latestAny]: firstUpload(rel[d.latestAny]) };
+          for (const [v, files] of Object.entries(rel)) {
+            if (files.length && !files.every((f) => f.yanked) && !isPre(v)) d.candidates[v] = firstUpload(files);
+          }
           const k = Object.keys(rel).find((v) => sameVer(v, d.version));
           if (k) d.lockedDate = firstUpload(rel[k]);
           if (!/files\.pythonhosted\.org|pypi\.org/.test(d.url)) d.note = "mirror/local – looked up on PyPI by name";
@@ -701,20 +705,48 @@ async function analyse() {
       console.warn(d.name, e);
       d.note = "Error: " + e.message;
     }
-    if (d.latestVersion && sameVer(d.latestVersion, d.version)) {
-      if (!d.lockedDate) d.lockedDate = d.latestDate;
-      d.latestDate = d.lockedDate;
-    }
     done++; if (done % 5 === 0 || done === deps.length) tick();
   }).catch((e) => status("Error: " + e.message, true));
 
   DEPS = deps;
+  applyBump(deps);
   $("run").disabled = false;
   const found = deps.filter((d) => d.latestVersion).length;
   const errs = deps.filter((d) => /^Error/.test(d.note)).length;
   status(`Done: ${deps.length} packages, latest version found for ${found}${errs ? `, ${errs} errors (see table)` : ""}.`, errs > deps.length / 2);
   $("results").classList.remove("hidden");
   render();
+}
+
+/* ------------------------------------------------------------------ *
+ * Update level: newest version overall, within the same major, or within the same minor
+ * ------------------------------------------------------------------ */
+const BUMP_LABEL = { "": "latest version", minor: "latest minor/patch", patch: "latest patch" };
+function samePrefix(a, b, n) {
+  const A = parseVer(a), B = parseVer(b);
+  if (A.epoch !== B.epoch) return false;
+  for (let i = 0; i < n; i++) {
+    if ((A.main[i] || [0])[0] !== (B.main[i] || [0])[0]) return false;   // leading number only: 2024a ~ 2024b
+  }
+  return true;
+}
+function applyBump(deps) {
+  const mode = $("bump").value, n = mode === "patch" ? 2 : 1;
+  for (const d of deps) {
+    d.latestVersion = null; d.latestDate = null;
+    if (!d.candidates) continue;
+    let v = d.latestAny;
+    if (mode) {
+      const ok = Object.keys(d.candidates).filter((c) => samePrefix(c, d.version, n) && cmpVer(c, d.version) >= 0);
+      v = ok.length ? ok.reduce((a, b) => (cmpVer(a, b) >= 0 ? a : b)) : d.version;
+    }
+    d.latestVersion = v;
+    d.latestDate = d.candidates[v] ?? null;
+    if (sameVer(v, d.version)) {
+      if (!d.lockedDate) d.lockedDate = d.latestDate;
+      d.latestDate = d.lockedDate;
+    }
+  }
 }
 
 /* ------------------------------------------------------------------ *
@@ -759,7 +791,7 @@ function renderTiles() {
   const medLag = lags.length ? lags[Math.floor(lags.length / 2)] : 0;
   const tiles = [
     [DEPS.length, `packages (${DEPS.filter((d) => d.kind === "conda").length} conda · ${DEPS.filter((d) => d.kind === "pypi").length} PyPI)`],
-    [`${outdated}<span style="font-size:15px;color:var(--text-secondary)"> / ${known}</span>`, "not on the latest version"],
+    [`${outdated}<span style="font-size:15px;color:var(--text-secondary)"> / ${known}</span>`, `not on the ${BUMP_LABEL[$("bump").value]}`],
     [fmtAge(median), "median age of locked versions"],
     [fmtAge(medLag), "median lag behind latest (outdated only)"],
     ...(MANIFEST ? [[`${DEPS.filter((d) => d.direct).length}<span style="font-size:15px;color:var(--text-secondary)"> / ${DEPS.length}</span>`,
@@ -952,6 +984,7 @@ document.addEventListener("paste", (e) => {
 $("env").onchange = fillPlatforms;
 $("plat").onchange = buildMapTable;
 $("run").onclick = analyse;
+$("bump").addEventListener("input", () => { if (!DEPS.length) return; applyBump(DEPS); $("latestlegend").textContent = BUMP_LABEL[$("bump").value]; render(); });
 ["q", "kind", "dir", "sort", "onlyOld"].forEach((id) => $(id).addEventListener("input", renderChart));
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderChart);
 let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(renderChart, 150); });

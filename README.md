@@ -23,7 +23,7 @@ Your files never leave the browser. Only package names are sent to conda-forge a
 | **conda** | `timestamp` in the pixi.lock, else the package history | sharded repodata (CEP 16) of the original channel |
 | **PyPI** | `pypi.org/pypi/<name>/json` | same |
 
-- **Latest** is the highest stable version in the channel, whether or not it fits your other pins.
+- **Latest** is the highest stable version in the channel, whether or not it fits your other pins. With **Updates** set to *minor & patch* or *patch only*, it is the highest version with the same major (or major.minor) as the locked one, so you can see what a non-breaking update would get you. For calendar versions like `2024a` only the leading number counts.
 - **Direct** dependencies are those declared in the manifest for the selected environment (default feature plus the environment's features, including `pypi-dependencies` and `target.*`; for `pyproject.toml` also `project.dependencies`, optional dependencies and dependency groups). Everything else is transitive.
 - **Mirrors:** if the lock file points to a mirror, the latest version is still looked up in the original channel, guessed from the mirror URL (e.g. `…/conda-forge-remote` → conda-forge). Adjust it under **Channel mapping**; leave it empty to compare against the mirror.
 
