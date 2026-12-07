@@ -1,0 +1,839 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pixi dust · wie alt sind deine Dependencies?</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E✨%3C/text%3E%3C/svg%3E">
+<meta name="description" content="Wie alt sind die Dependencies in deiner pixi.lock? Gelockte vs. neueste Version, direkt im Browser.">
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f6f6f4;
+    --surface-1: #ffffff;
+    --border: #e3e3df;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --grid: #ececea;
+    --connector: #b8b8b4;
+    --row-hover: #f1f4f9;
+    --locked: #257de0;
+    --latest: #f47230;
+    --current: #00b894;
+    --unknown: #9a9a9a;
+    --warn-bg: #fff6e5;
+    --warn-ink: #7a5200;
+    --accent: #257de0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface-0: #111111;
+      --surface-1: #191919;
+      --border: #2e2e2e;
+      --text-primary: #efefef;
+      --text-secondary: #9c9c9c;
+      --grid: #2a2a2a;
+      --connector: #555555;
+      --row-hover: #232a35;
+      --locked: #338ced;
+      --latest: #e76624;
+      --current: #00a888;
+      --unknown: #777777;
+      --warn-bg: #2f2512;
+      --warn-ink: #f0c36a;
+      --accent: #338ced;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--surface-0); color: var(--text-primary);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 1200px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .lede { color: var(--text-secondary); margin: 0 0 20px; max-width: 70ch; }
+  .card {
+    background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px;
+    padding: 16px; margin-bottom: 16px;
+  }
+  #drop {
+    border: 2px dashed var(--border); border-radius: 10px; padding: 26px 16px; text-align: center;
+    color: var(--text-secondary); cursor: pointer; transition: border-color .15s, background .15s;
+  }
+  #drop.over { border-color: var(--accent); background: var(--row-hover); }
+  #drop strong { color: var(--text-primary); }
+  button, select, input[type=text], input[type=search] {
+    font: inherit; color: var(--text-primary); background: var(--surface-1);
+    border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px;
+  }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .row label { display: flex; gap: 6px; align-items: center; color: var(--text-secondary); }
+  .spacer { flex: 1; }
+  #status { color: var(--text-secondary); min-height: 1.4em; margin-top: 10px; font-size: 13px; }
+  #status.err { color: #d4393a; }
+  details > summary { cursor: pointer; color: var(--text-secondary); margin-top: 12px; }
+  .maptable { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+  .maptable td { padding: 4px 6px; border-top: 1px solid var(--border); }
+  .maptable td:first-child { font-family: ui-monospace, monospace; word-break: break-all; color: var(--text-secondary); }
+  .maptable input { width: 100%; font-family: ui-monospace, monospace; font-size: 12px; }
+  .hint { color: var(--text-secondary); font-size: 12.5px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .tile .v { font-size: 24px; font-weight: 650; letter-spacing: -0.02em; }
+  .tile .k { color: var(--text-secondary); font-size: 12.5px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 16px; color: var(--text-secondary); font-size: 12.5px; margin: 4px 0 10px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+  #chartwrap { overflow-x: auto; }
+  #chart text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #tip {
+    position: fixed; pointer-events: none; z-index: 10; display: none; max-width: 320px;
+    background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
+    padding: 9px 11px; font-size: 12.5px; box-shadow: 0 6px 24px rgba(0,0,0,.15);
+  }
+  #tip b { font-size: 13.5px; }
+  #tip .muted { color: var(--text-secondary); }
+  #tip table { border-collapse: collapse; margin-top: 4px; }
+  #tip td { padding: 1px 8px 1px 0; }
+  table.data { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  table.data th, table.data td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  table.data th { color: var(--text-secondary); font-weight: 600; cursor: pointer; user-select: none; }
+  table.data td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .tablewrap { overflow-x: auto; max-height: 520px; overflow-y: auto; }
+  .warn { background: var(--warn-bg); color: var(--warn-ink); border-radius: 8px; padding: 8px 12px; font-size: 13px; margin-bottom: 12px; }
+  .hidden { display: none !important; }
+  footer { color: var(--text-secondary); font-size: 12px; margin-top: 30px; }
+  footer a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>pixi dust <span style="font-weight:400;color:var(--text-secondary);font-size:15px">✨ wie viel Staub liegt auf deiner pixi.lock?</span></h1>
+  <p class="lede">Zeigt für jedes Paket in einer <code>pixi.lock</code>, wann die gelockte Version erschienen ist und welche Version heute die neueste ist. Die Lockdatei verlässt deinen Browser nicht, es werden nur Paketnamen bei conda-forge bzw. PyPI nachgeschlagen.</p>
+
+  <section class="card">
+    <div id="drop" tabindex="0" role="button" aria-label="pixi.lock auswählen">
+      <strong>pixi.lock hierher ziehen</strong> oder klicken zum Auswählen
+      <div class="hint" id="filename"></div>
+    </div>
+    <input type="file" id="file" accept=".lock,.yaml,.yml,text/*" class="hidden">
+    <div class="row" style="margin-top:12px">
+      <label>Environment <select id="env" disabled></select></label>
+      <label>Plattform <select id="plat" disabled></select></label>
+      <span class="spacer"></span>
+      <button id="demo" type="button">Demo laden</button>
+      <button id="run" class="primary" type="button" disabled>Analysieren</button>
+    </div>
+    <details id="mapbox" class="hidden">
+      <summary>Channel-Zuordnung (Mirror → Original) <span id="mapcount" class="hint"></span></summary>
+      <p class="hint">Die neueste Version wird im Original-Channel gesucht, nicht im (evtl. veralteten) Mirror aus der Lockdatei. Bei Bedarf hier anpassen: <code>conda-forge</code>, <code>bioconda</code>, … oder eine volle URL. Leer lassen = Channel aus der Lockdatei verwenden.</p>
+      <table class="maptable" id="maptable"></table>
+    </details>
+    <div id="status" aria-live="polite"></div>
+  </section>
+
+  <section id="results" class="hidden">
+    <div class="tiles" id="tiles"></div>
+
+    <div class="card">
+      <div class="row">
+        <input type="search" id="q" placeholder="Paket suchen …" style="min-width:180px">
+        <label>Typ <select id="kind"><option value="">alle</option><option value="conda">conda</option><option value="pypi">PyPI</option></select></label>
+        <label>Sortierung <select id="sort">
+          <option value="date">ältestes zuerst</option>
+          <option value="lag">größter Rückstand</option>
+          <option value="name">Name</option>
+        </select></label>
+        <label><input type="checkbox" id="onlyOld"> nur veraltete</label>
+        <span class="spacer"></span>
+        <button id="dlsvg" type="button">SVG</button>
+        <button id="dlpng" type="button">PNG</button>
+        <button id="dlcsv" type="button">CSV</button>
+      </div>
+      <div class="legend">
+        <span><i style="background:var(--locked)"></i>gelockte Version (Release-Datum)</span>
+        <span><i style="background:var(--latest)"></i>neueste Version</span>
+        <span><i style="background:var(--current)"></i>gelockt = neueste</span>
+        <span><i style="background:var(--unknown)"></i>neueste unbekannt</span>
+        <span><em>kursiv</em> = PyPI</span>
+      </div>
+      <div id="chartwrap"><svg id="chart" role="img" aria-label="Alter der Dependencies"></svg></div>
+      <p class="hint" id="nodate"></p>
+    </div>
+
+    <details class="card">
+      <summary style="margin:0">Tabelle</summary>
+      <div class="tablewrap"><table class="data" id="table"></table></div>
+    </details>
+  </section>
+
+  <footer>Daten: conda-Lockdatei-Zeitstempel, <a href="https://conda.anaconda.org/conda-forge">conda-forge</a> (sharded repodata) und die <a href="https://pypi.org">PyPI</a>-JSON-API. Alles läuft im Browser.</footer>
+</main>
+<div id="tip"></div>
+
+<!-- Eingebettet: js-yaml 4.1.0 (MIT), fzstd 0.1.1 (MIT), @msgpack/msgpack 3.1.3 (ISC) -->
+<script>(()=>{function _r(e){return typeof e>"u"||e===null}function Si(e){return typeof e=="object"&&e!==null}function Ci(e){return Array.isArray(e)?e:_r(e)?[]:[e]}function _i(e,r){var i,t,n,l;if(r)for(l=Object.keys(r),i=0,t=l.length;i<t;i+=1)n=l[i],e[n]=r[n];return e}function Ti(e,r){var i="",t;for(t=0;t<r;t+=1)i+=e;return i}function Ii(e){return e===0&&Number.NEGATIVE_INFINITY===1/e}var Li=_r,Fi=Si,bi=Ci,ki=Ti,Di=Ii,Mi=_i,T={isNothing:Li,isObject:Fi,toArray:bi,repeat:ki,isNegativeZero:Di,extend:Mi};function Tr(e,r){var i="",t=e.reason||"(unknown reason)";return e.mark?(e.mark.name&&(i+='in "'+e.mark.name+'" '),i+="("+(e.mark.line+1)+":"+(e.mark.column+1)+")",!r&&e.mark.snippet&&(i+=`
+
+`+e.mark.snippet),t+" "+i):t}function le(e,r){Error.call(this),this.name="YAMLException",this.reason=e,this.mark=r,this.message=Tr(this,!1),Error.captureStackTrace?Error.captureStackTrace(this,this.constructor):this.stack=new Error().stack||""}le.prototype=Object.create(Error.prototype);le.prototype.constructor=le;le.prototype.toString=function(r){return this.name+": "+Tr(this,r)};var k=le;function Ue(e,r,i,t,n){var l="",o="",a=Math.floor(n/2)-1;return t-r>a&&(l=" ... ",r=t-a+l.length),i-t>a&&(o=" ...",i=t+a-o.length),{str:l+e.slice(r,i).replace(/\t/g,"\u2192")+o,pos:t-r+l.length}}function Ne(e,r){return T.repeat(" ",r-e.length)+e}function Oi(e,r){if(r=Object.create(r||null),!e.buffer)return null;r.maxLength||(r.maxLength=79),typeof r.indent!="number"&&(r.indent=1),typeof r.linesBefore!="number"&&(r.linesBefore=3),typeof r.linesAfter!="number"&&(r.linesAfter=2);for(var i=/\r?\n|\r|\0/g,t=[0],n=[],l,o=-1;l=i.exec(e.buffer);)n.push(l.index),t.push(l.index+l[0].length),e.position<=l.index&&o<0&&(o=t.length-2);o<0&&(o=t.length-1);var a="",c,f,s=Math.min(e.line+r.linesAfter,n.length).toString().length,u=r.maxLength-(r.indent+s+3);for(c=1;c<=r.linesBefore&&!(o-c<0);c++)f=Ue(e.buffer,t[o-c],n[o-c],e.position-(t[o]-t[o-c]),u),a=T.repeat(" ",r.indent)+Ne((e.line-c+1).toString(),s)+" | "+f.str+`
+`+a;for(f=Ue(e.buffer,t[o],n[o],e.position,u),a+=T.repeat(" ",r.indent)+Ne((e.line+1).toString(),s)+" | "+f.str+`
+`,a+=T.repeat("-",r.indent+s+3+f.pos)+`^
+`,c=1;c<=r.linesAfter&&!(o+c>=n.length);c++)f=Ue(e.buffer,t[o+c],n[o+c],e.position-(t[o]-t[o+c]),u),a+=T.repeat(" ",r.indent)+Ne((e.line+c+1).toString(),s)+" | "+f.str+`
+`;return a.replace(/\n$/,"")}var Bi=Oi,Ui=["kind","multi","resolve","construct","instanceOf","predicate","represent","representName","defaultStyle","styleAliases"],Ni=["scalar","sequence","mapping"];function Ri(e){var r={};return e!==null&&Object.keys(e).forEach(function(i){e[i].forEach(function(t){r[String(t)]=i})}),r}function Pi(e,r){if(r=r||{},Object.keys(r).forEach(function(i){if(Ui.indexOf(i)===-1)throw new k('Unknown option "'+i+'" is met in definition of "'+e+'" YAML type.')}),this.options=r,this.tag=e,this.kind=r.kind||null,this.resolve=r.resolve||function(){return!0},this.construct=r.construct||function(i){return i},this.instanceOf=r.instanceOf||null,this.predicate=r.predicate||null,this.represent=r.represent||null,this.representName=r.representName||null,this.defaultStyle=r.defaultStyle||null,this.multi=r.multi||!1,this.styleAliases=Ri(r.styleAliases||null),Ni.indexOf(this.kind)===-1)throw new k('Unknown kind "'+this.kind+'" is specified for "'+e+'" YAML type.')}var F=Pi;function ur(e,r){var i=[];return e[r].forEach(function(t){var n=i.length;i.forEach(function(l,o){l.tag===t.tag&&l.kind===t.kind&&l.multi===t.multi&&(n=o)}),i[n]=t}),i}function Hi(){var e={scalar:{},sequence:{},mapping:{},fallback:{},multi:{scalar:[],sequence:[],mapping:[],fallback:[]}},r,i;function t(n){n.multi?(e.multi[n.kind].push(n),e.multi.fallback.push(n)):e[n.kind][n.tag]=e.fallback[n.tag]=n}for(r=0,i=arguments.length;r<i;r+=1)arguments[r].forEach(t);return e}function Pe(e){return this.extend(e)}Pe.prototype.extend=function(r){var i=[],t=[];if(r instanceof F)t.push(r);else if(Array.isArray(r))t=t.concat(r);else if(r&&(Array.isArray(r.implicit)||Array.isArray(r.explicit)))r.implicit&&(i=i.concat(r.implicit)),r.explicit&&(t=t.concat(r.explicit));else throw new k("Schema.extend argument should be a Type, [ Type ], or a schema definition ({ implicit: [...], explicit: [...] })");i.forEach(function(l){if(!(l instanceof F))throw new k("Specified list of YAML types (or a single Type object) contains a non-Type object.");if(l.loadKind&&l.loadKind!=="scalar")throw new k("There is a non-scalar type in the implicit list of a schema. Implicit resolving of such types is not supported.");if(l.multi)throw new k("There is a multi type in the implicit list of a schema. Multi tags can only be listed as explicit.")}),t.forEach(function(l){if(!(l instanceof F))throw new k("Specified list of YAML types (or a single Type object) contains a non-Type object.")});var n=Object.create(Pe.prototype);return n.implicit=(this.implicit||[]).concat(i),n.explicit=(this.explicit||[]).concat(t),n.compiledImplicit=ur(n,"implicit"),n.compiledExplicit=ur(n,"explicit"),n.compiledTypeMap=Hi(n.compiledImplicit,n.compiledExplicit),n};var Ir=Pe,Lr=new F("tag:yaml.org,2002:str",{kind:"scalar",construct:function(e){return e!==null?e:""}}),Fr=new F("tag:yaml.org,2002:seq",{kind:"sequence",construct:function(e){return e!==null?e:[]}}),br=new F("tag:yaml.org,2002:map",{kind:"mapping",construct:function(e){return e!==null?e:{}}}),kr=new Ir({explicit:[Lr,Fr,br]});function Yi(e){if(e===null)return!0;var r=e.length;return r===1&&e==="~"||r===4&&(e==="null"||e==="Null"||e==="NULL")}function ji(){return null}function Ki(e){return e===null}var Dr=new F("tag:yaml.org,2002:null",{kind:"scalar",resolve:Yi,construct:ji,predicate:Ki,represent:{canonical:function(){return"~"},lowercase:function(){return"null"},uppercase:function(){return"NULL"},camelcase:function(){return"Null"},empty:function(){return""}},defaultStyle:"lowercase"});function zi(e){if(e===null)return!1;var r=e.length;return r===4&&(e==="true"||e==="True"||e==="TRUE")||r===5&&(e==="false"||e==="False"||e==="FALSE")}function $i(e){return e==="true"||e==="True"||e==="TRUE"}function qi(e){return Object.prototype.toString.call(e)==="[object Boolean]"}var Mr=new F("tag:yaml.org,2002:bool",{kind:"scalar",resolve:zi,construct:$i,predicate:qi,represent:{lowercase:function(e){return e?"true":"false"},uppercase:function(e){return e?"TRUE":"FALSE"},camelcase:function(e){return e?"True":"False"}},defaultStyle:"lowercase"});function Gi(e){return 48<=e&&e<=57||65<=e&&e<=70||97<=e&&e<=102}function Wi(e){return 48<=e&&e<=55}function Vi(e){return 48<=e&&e<=57}function Xi(e){if(e===null)return!1;var r=e.length,i=0,t=!1,n;if(!r)return!1;if(n=e[i],(n==="-"||n==="+")&&(n=e[++i]),n==="0"){if(i+1===r)return!0;if(n=e[++i],n==="b"){for(i++;i<r;i++)if(n=e[i],n!=="_"){if(n!=="0"&&n!=="1")return!1;t=!0}return t&&n!=="_"}if(n==="x"){for(i++;i<r;i++)if(n=e[i],n!=="_"){if(!Gi(e.charCodeAt(i)))return!1;t=!0}return t&&n!=="_"}if(n==="o"){for(i++;i<r;i++)if(n=e[i],n!=="_"){if(!Wi(e.charCodeAt(i)))return!1;t=!0}return t&&n!=="_"}}if(n==="_")return!1;for(;i<r;i++)if(n=e[i],n!=="_"){if(!Vi(e.charCodeAt(i)))return!1;t=!0}return!(!t||n==="_")}function Qi(e){var r=e,i=1,t;if(r.indexOf("_")!==-1&&(r=r.replace(/_/g,"")),t=r[0],(t==="-"||t==="+")&&(t==="-"&&(i=-1),r=r.slice(1),t=r[0]),r==="0")return 0;if(t==="0"){if(r[1]==="b")return i*parseInt(r.slice(2),2);if(r[1]==="x")return i*parseInt(r.slice(2),16);if(r[1]==="o")return i*parseInt(r.slice(2),8)}return i*parseInt(r,10)}function Zi(e){return Object.prototype.toString.call(e)==="[object Number]"&&e%1===0&&!T.isNegativeZero(e)}var Or=new F("tag:yaml.org,2002:int",{kind:"scalar",resolve:Xi,construct:Qi,predicate:Zi,represent:{binary:function(e){return e>=0?"0b"+e.toString(2):"-0b"+e.toString(2).slice(1)},octal:function(e){return e>=0?"0o"+e.toString(8):"-0o"+e.toString(8).slice(1)},decimal:function(e){return e.toString(10)},hexadecimal:function(e){return e>=0?"0x"+e.toString(16).toUpperCase():"-0x"+e.toString(16).toUpperCase().slice(1)}},defaultStyle:"decimal",styleAliases:{binary:[2,"bin"],octal:[8,"oct"],decimal:[10,"dec"],hexadecimal:[16,"hex"]}}),Ji=new RegExp("^(?:[-+]?(?:[0-9][0-9_]*)(?:\\.[0-9_]*)?(?:[eE][-+]?[0-9]+)?|\\.[0-9_]+(?:[eE][-+]?[0-9]+)?|[-+]?\\.(?:inf|Inf|INF)|\\.(?:nan|NaN|NAN))$");function en(e){return!(e===null||!Ji.test(e)||e[e.length-1]==="_")}function rn(e){var r,i;return r=e.replace(/_/g,"").toLowerCase(),i=r[0]==="-"?-1:1,"+-".indexOf(r[0])>=0&&(r=r.slice(1)),r===".inf"?i===1?Number.POSITIVE_INFINITY:Number.NEGATIVE_INFINITY:r===".nan"?NaN:i*parseFloat(r,10)}var nn=/^[-+]?[0-9]+e/;function tn(e,r){var i;if(isNaN(e))switch(r){case"lowercase":return".nan";case"uppercase":return".NAN";case"camelcase":return".NaN"}else if(Number.POSITIVE_INFINITY===e)switch(r){case"lowercase":return".inf";case"uppercase":return".INF";case"camelcase":return".Inf"}else if(Number.NEGATIVE_INFINITY===e)switch(r){case"lowercase":return"-.inf";case"uppercase":return"-.INF";case"camelcase":return"-.Inf"}else if(T.isNegativeZero(e))return"-0.0";return i=e.toString(10),nn.test(i)?i.replace("e",".e"):i}function on(e){return Object.prototype.toString.call(e)==="[object Number]"&&(e%1!==0||T.isNegativeZero(e))}var Br=new F("tag:yaml.org,2002:float",{kind:"scalar",resolve:en,construct:rn,predicate:on,represent:tn,defaultStyle:"lowercase"}),Ur=kr.extend({implicit:[Dr,Mr,Or,Br]}),Nr=Ur,Rr=new RegExp("^([0-9][0-9][0-9][0-9])-([0-9][0-9])-([0-9][0-9])$"),Pr=new RegExp("^([0-9][0-9][0-9][0-9])-([0-9][0-9]?)-([0-9][0-9]?)(?:[Tt]|[ \\t]+)([0-9][0-9]?):([0-9][0-9]):([0-9][0-9])(?:\\.([0-9]*))?(?:[ \\t]*(Z|([-+])([0-9][0-9]?)(?::([0-9][0-9]))?))?$");function ln(e){return e===null?!1:Rr.exec(e)!==null||Pr.exec(e)!==null}function an(e){var r,i,t,n,l,o,a,c=0,f=null,s,u,h;if(r=Rr.exec(e),r===null&&(r=Pr.exec(e)),r===null)throw new Error("Date resolve error");if(i=+r[1],t=+r[2]-1,n=+r[3],!r[4])return new Date(Date.UTC(i,t,n));if(l=+r[4],o=+r[5],a=+r[6],r[7]){for(c=r[7].slice(0,3);c.length<3;)c+="0";c=+c}return r[9]&&(s=+r[10],u=+(r[11]||0),f=(s*60+u)*6e4,r[9]==="-"&&(f=-f)),h=new Date(Date.UTC(i,t,n,l,o,a,c)),f&&h.setTime(h.getTime()-f),h}function cn(e){return e.toISOString()}var Hr=new F("tag:yaml.org,2002:timestamp",{kind:"scalar",resolve:ln,construct:an,instanceOf:Date,represent:cn});function fn(e){return e==="<<"||e===null}var Yr=new F("tag:yaml.org,2002:merge",{kind:"scalar",resolve:fn}),ze=`ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=
+\r`;function un(e){if(e===null)return!1;var r,i,t=0,n=e.length,l=ze;for(i=0;i<n;i++)if(r=l.indexOf(e.charAt(i)),!(r>64)){if(r<0)return!1;t+=6}return t%8===0}function sn(e){var r,i,t=e.replace(/[\r\n=]/g,""),n=t.length,l=ze,o=0,a=[];for(r=0;r<n;r++)r%4===0&&r&&(a.push(o>>16&255),a.push(o>>8&255),a.push(o&255)),o=o<<6|l.indexOf(t.charAt(r));return i=n%4*6,i===0?(a.push(o>>16&255),a.push(o>>8&255),a.push(o&255)):i===18?(a.push(o>>10&255),a.push(o>>2&255)):i===12&&a.push(o>>4&255),new Uint8Array(a)}function hn(e){var r="",i=0,t,n,l=e.length,o=ze;for(t=0;t<l;t++)t%3===0&&t&&(r+=o[i>>18&63],r+=o[i>>12&63],r+=o[i>>6&63],r+=o[i&63]),i=(i<<8)+e[t];return n=l%3,n===0?(r+=o[i>>18&63],r+=o[i>>12&63],r+=o[i>>6&63],r+=o[i&63]):n===2?(r+=o[i>>10&63],r+=o[i>>4&63],r+=o[i<<2&63],r+=o[64]):n===1&&(r+=o[i>>2&63],r+=o[i<<4&63],r+=o[64],r+=o[64]),r}function pn(e){return Object.prototype.toString.call(e)==="[object Uint8Array]"}var jr=new F("tag:yaml.org,2002:binary",{kind:"scalar",resolve:un,construct:sn,predicate:pn,represent:hn}),dn=Object.prototype.hasOwnProperty,xn=Object.prototype.toString;function mn(e){if(e===null)return!0;var r=[],i,t,n,l,o,a=e;for(i=0,t=a.length;i<t;i+=1){if(n=a[i],o=!1,xn.call(n)!=="[object Object]")return!1;for(l in n)if(dn.call(n,l))if(!o)o=!0;else return!1;if(!o)return!1;if(r.indexOf(l)===-1)r.push(l);else return!1}return!0}function gn(e){return e!==null?e:[]}var Kr=new F("tag:yaml.org,2002:omap",{kind:"sequence",resolve:mn,construct:gn}),vn=Object.prototype.toString;function yn(e){if(e===null)return!0;var r,i,t,n,l,o=e;for(l=new Array(o.length),r=0,i=o.length;r<i;r+=1){if(t=o[r],vn.call(t)!=="[object Object]"||(n=Object.keys(t),n.length!==1))return!1;l[r]=[n[0],t[n[0]]]}return!0}function An(e){if(e===null)return[];var r,i,t,n,l,o=e;for(l=new Array(o.length),r=0,i=o.length;r<i;r+=1)t=o[r],n=Object.keys(t),l[r]=[n[0],t[n[0]]];return l}var zr=new F("tag:yaml.org,2002:pairs",{kind:"sequence",resolve:yn,construct:An}),wn=Object.prototype.hasOwnProperty;function En(e){if(e===null)return!0;var r,i=e;for(r in i)if(wn.call(i,r)&&i[r]!==null)return!1;return!0}function Sn(e){return e!==null?e:{}}var $r=new F("tag:yaml.org,2002:set",{kind:"mapping",resolve:En,construct:Sn}),$e=Nr.extend({implicit:[Hr,Yr],explicit:[jr,Kr,zr,$r]}),q=Object.prototype.hasOwnProperty,we=1,qr=2,Gr=3,Ee=4,Re=1,Cn=2,sr=3,_n=/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x84\x86-\x9F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]/,Tn=/[\x85\u2028\u2029]/,In=/[,\[\]\{\}]/,Wr=/^(?:!|!!|![a-z\-]+!)$/i,Vr=/^(?:!|[^,\[\]\{\}])(?:%[0-9a-f]{2}|[0-9a-z\-#;\/\?:@&=\+\$,_\.!~\*'\(\)\[\]])*$/i;function hr(e){return Object.prototype.toString.call(e)}function j(e){return e===10||e===13}function V(e){return e===9||e===32}function B(e){return e===9||e===32||e===10||e===13}function J(e){return e===44||e===91||e===93||e===123||e===125}function Ln(e){var r;return 48<=e&&e<=57?e-48:(r=e|32,97<=r&&r<=102?r-97+10:-1)}function Fn(e){return e===120?2:e===117?4:e===85?8:0}function bn(e){return 48<=e&&e<=57?e-48:-1}function pr(e){return e===48?"\0":e===97?"\x07":e===98?"\b":e===116||e===9?"	":e===110?`
+`:e===118?"\v":e===102?"\f":e===114?"\r":e===101?"\x1B":e===32?" ":e===34?'"':e===47?"/":e===92?"\\":e===78?"\x85":e===95?"\xA0":e===76?"\u2028":e===80?"\u2029":""}function kn(e){return e<=65535?String.fromCharCode(e):String.fromCharCode((e-65536>>10)+55296,(e-65536&1023)+56320)}var Xr=new Array(256),Qr=new Array(256);for(W=0;W<256;W++)Xr[W]=pr(W)?1:0,Qr[W]=pr(W);var W;function Dn(e,r){this.input=e,this.filename=r.filename||null,this.schema=r.schema||$e,this.onWarning=r.onWarning||null,this.legacy=r.legacy||!1,this.json=r.json||!1,this.listener=r.listener||null,this.implicitTypes=this.schema.compiledImplicit,this.typeMap=this.schema.compiledTypeMap,this.length=e.length,this.position=0,this.line=0,this.lineStart=0,this.lineIndent=0,this.firstTabInLine=-1,this.documents=[]}function Zr(e,r){var i={name:e.filename,buffer:e.input.slice(0,-1),position:e.position,line:e.line,column:e.position-e.lineStart};return i.snippet=Bi(i),new k(r,i)}function x(e,r){throw Zr(e,r)}function Se(e,r){e.onWarning&&e.onWarning.call(null,Zr(e,r))}var dr={YAML:function(r,i,t){var n,l,o;r.version!==null&&x(r,"duplication of %YAML directive"),t.length!==1&&x(r,"YAML directive accepts exactly one argument"),n=/^([0-9]+)\.([0-9]+)$/.exec(t[0]),n===null&&x(r,"ill-formed argument of the YAML directive"),l=parseInt(n[1],10),o=parseInt(n[2],10),l!==1&&x(r,"unacceptable YAML version of the document"),r.version=t[0],r.checkLineBreaks=o<2,o!==1&&o!==2&&Se(r,"unsupported YAML version of the document")},TAG:function(r,i,t){var n,l;t.length!==2&&x(r,"TAG directive accepts exactly two arguments"),n=t[0],l=t[1],Wr.test(n)||x(r,"ill-formed tag handle (first argument) of the TAG directive"),q.call(r.tagMap,n)&&x(r,'there is a previously declared suffix for "'+n+'" tag handle'),Vr.test(l)||x(r,"ill-formed tag prefix (second argument) of the TAG directive");try{l=decodeURIComponent(l)}catch{x(r,"tag prefix is malformed: "+l)}r.tagMap[n]=l}};function $(e,r,i,t){var n,l,o,a;if(r<i){if(a=e.input.slice(r,i),t)for(n=0,l=a.length;n<l;n+=1)o=a.charCodeAt(n),o===9||32<=o&&o<=1114111||x(e,"expected valid JSON character");else _n.test(a)&&x(e,"the stream contains non-printable characters");e.result+=a}}function xr(e,r,i,t){var n,l,o,a;for(T.isObject(i)||x(e,"cannot merge mappings; the provided source object is unacceptable"),n=Object.keys(i),o=0,a=n.length;o<a;o+=1)l=n[o],q.call(r,l)||(r[l]=i[l],t[l]=!0)}function ee(e,r,i,t,n,l,o,a,c){var f,s;if(Array.isArray(n))for(n=Array.prototype.slice.call(n),f=0,s=n.length;f<s;f+=1)Array.isArray(n[f])&&x(e,"nested arrays are not supported inside keys"),typeof n=="object"&&hr(n[f])==="[object Object]"&&(n[f]="[object Object]");if(typeof n=="object"&&hr(n)==="[object Object]"&&(n="[object Object]"),n=String(n),r===null&&(r={}),t==="tag:yaml.org,2002:merge")if(Array.isArray(l))for(f=0,s=l.length;f<s;f+=1)xr(e,r,l[f],i);else xr(e,r,l,i);else!e.json&&!q.call(i,n)&&q.call(r,n)&&(e.line=o||e.line,e.lineStart=a||e.lineStart,e.position=c||e.position,x(e,"duplicated mapping key")),n==="__proto__"?Object.defineProperty(r,n,{configurable:!0,enumerable:!0,writable:!0,value:l}):r[n]=l,delete i[n];return r}function qe(e){var r;r=e.input.charCodeAt(e.position),r===10?e.position++:r===13?(e.position++,e.input.charCodeAt(e.position)===10&&e.position++):x(e,"a line break is expected"),e.line+=1,e.lineStart=e.position,e.firstTabInLine=-1}function C(e,r,i){for(var t=0,n=e.input.charCodeAt(e.position);n!==0;){for(;V(n);)n===9&&e.firstTabInLine===-1&&(e.firstTabInLine=e.position),n=e.input.charCodeAt(++e.position);if(r&&n===35)do n=e.input.charCodeAt(++e.position);while(n!==10&&n!==13&&n!==0);if(j(n))for(qe(e),n=e.input.charCodeAt(e.position),t++,e.lineIndent=0;n===32;)e.lineIndent++,n=e.input.charCodeAt(++e.position);else break}return i!==-1&&t!==0&&e.lineIndent<i&&Se(e,"deficient indentation"),t}function Te(e){var r=e.position,i;return i=e.input.charCodeAt(r),!!((i===45||i===46)&&i===e.input.charCodeAt(r+1)&&i===e.input.charCodeAt(r+2)&&(r+=3,i=e.input.charCodeAt(r),i===0||B(i)))}function Ge(e,r){r===1?e.result+=" ":r>1&&(e.result+=T.repeat(`
+`,r-1))}function Mn(e,r,i){var t,n,l,o,a,c,f,s,u=e.kind,h=e.result,p;if(p=e.input.charCodeAt(e.position),B(p)||J(p)||p===35||p===38||p===42||p===33||p===124||p===62||p===39||p===34||p===37||p===64||p===96||(p===63||p===45)&&(n=e.input.charCodeAt(e.position+1),B(n)||i&&J(n)))return!1;for(e.kind="scalar",e.result="",l=o=e.position,a=!1;p!==0;){if(p===58){if(n=e.input.charCodeAt(e.position+1),B(n)||i&&J(n))break}else if(p===35){if(t=e.input.charCodeAt(e.position-1),B(t))break}else{if(e.position===e.lineStart&&Te(e)||i&&J(p))break;if(j(p))if(c=e.line,f=e.lineStart,s=e.lineIndent,C(e,!1,-1),e.lineIndent>=r){a=!0,p=e.input.charCodeAt(e.position);continue}else{e.position=o,e.line=c,e.lineStart=f,e.lineIndent=s;break}}a&&($(e,l,o,!1),Ge(e,e.line-c),l=o=e.position,a=!1),V(p)||(o=e.position+1),p=e.input.charCodeAt(++e.position)}return $(e,l,o,!1),e.result?!0:(e.kind=u,e.result=h,!1)}function On(e,r){var i,t,n;if(i=e.input.charCodeAt(e.position),i!==39)return!1;for(e.kind="scalar",e.result="",e.position++,t=n=e.position;(i=e.input.charCodeAt(e.position))!==0;)if(i===39)if($(e,t,e.position,!0),i=e.input.charCodeAt(++e.position),i===39)t=e.position,e.position++,n=e.position;else return!0;else j(i)?($(e,t,n,!0),Ge(e,C(e,!1,r)),t=n=e.position):e.position===e.lineStart&&Te(e)?x(e,"unexpected end of the document within a single quoted scalar"):(e.position++,n=e.position);x(e,"unexpected end of the stream within a single quoted scalar")}function Bn(e,r){var i,t,n,l,o,a;if(a=e.input.charCodeAt(e.position),a!==34)return!1;for(e.kind="scalar",e.result="",e.position++,i=t=e.position;(a=e.input.charCodeAt(e.position))!==0;){if(a===34)return $(e,i,e.position,!0),e.position++,!0;if(a===92){if($(e,i,e.position,!0),a=e.input.charCodeAt(++e.position),j(a))C(e,!1,r);else if(a<256&&Xr[a])e.result+=Qr[a],e.position++;else if((o=Fn(a))>0){for(n=o,l=0;n>0;n--)a=e.input.charCodeAt(++e.position),(o=Ln(a))>=0?l=(l<<4)+o:x(e,"expected hexadecimal character");e.result+=kn(l),e.position++}else x(e,"unknown escape sequence");i=t=e.position}else j(a)?($(e,i,t,!0),Ge(e,C(e,!1,r)),i=t=e.position):e.position===e.lineStart&&Te(e)?x(e,"unexpected end of the document within a double quoted scalar"):(e.position++,t=e.position)}x(e,"unexpected end of the stream within a double quoted scalar")}function Un(e,r){var i=!0,t,n,l,o=e.tag,a,c=e.anchor,f,s,u,h,p,g=Object.create(null),d,v,E,m;if(m=e.input.charCodeAt(e.position),m===91)s=93,p=!1,a=[];else if(m===123)s=125,p=!0,a={};else return!1;for(e.anchor!==null&&(e.anchorMap[e.anchor]=a),m=e.input.charCodeAt(++e.position);m!==0;){if(C(e,!0,r),m=e.input.charCodeAt(e.position),m===s)return e.position++,e.tag=o,e.anchor=c,e.kind=p?"mapping":"sequence",e.result=a,!0;i?m===44&&x(e,"expected the node content, but found ','"):x(e,"missed comma between flow collection entries"),v=d=E=null,u=h=!1,m===63&&(f=e.input.charCodeAt(e.position+1),B(f)&&(u=h=!0,e.position++,C(e,!0,r))),t=e.line,n=e.lineStart,l=e.position,re(e,r,we,!1,!0),v=e.tag,d=e.result,C(e,!0,r),m=e.input.charCodeAt(e.position),(h||e.line===t)&&m===58&&(u=!0,m=e.input.charCodeAt(++e.position),C(e,!0,r),re(e,r,we,!1,!0),E=e.result),p?ee(e,a,g,v,d,E,t,n,l):u?a.push(ee(e,null,g,v,d,E,t,n,l)):a.push(d),C(e,!0,r),m=e.input.charCodeAt(e.position),m===44?(i=!0,m=e.input.charCodeAt(++e.position)):i=!1}x(e,"unexpected end of the stream within a flow collection")}function Nn(e,r){var i,t,n=Re,l=!1,o=!1,a=r,c=0,f=!1,s,u;if(u=e.input.charCodeAt(e.position),u===124)t=!1;else if(u===62)t=!0;else return!1;for(e.kind="scalar",e.result="";u!==0;)if(u=e.input.charCodeAt(++e.position),u===43||u===45)Re===n?n=u===43?sr:Cn:x(e,"repeat of a chomping mode identifier");else if((s=bn(u))>=0)s===0?x(e,"bad explicit indentation width of a block scalar; it cannot be less than one"):o?x(e,"repeat of an indentation width identifier"):(a=r+s-1,o=!0);else break;if(V(u)){do u=e.input.charCodeAt(++e.position);while(V(u));if(u===35)do u=e.input.charCodeAt(++e.position);while(!j(u)&&u!==0)}for(;u!==0;){for(qe(e),e.lineIndent=0,u=e.input.charCodeAt(e.position);(!o||e.lineIndent<a)&&u===32;)e.lineIndent++,u=e.input.charCodeAt(++e.position);if(!o&&e.lineIndent>a&&(a=e.lineIndent),j(u)){c++;continue}if(e.lineIndent<a){n===sr?e.result+=T.repeat(`
+`,l?1+c:c):n===Re&&l&&(e.result+=`
+`);break}for(t?V(u)?(f=!0,e.result+=T.repeat(`
+`,l?1+c:c)):f?(f=!1,e.result+=T.repeat(`
+`,c+1)):c===0?l&&(e.result+=" "):e.result+=T.repeat(`
+`,c):e.result+=T.repeat(`
+`,l?1+c:c),l=!0,o=!0,c=0,i=e.position;!j(u)&&u!==0;)u=e.input.charCodeAt(++e.position);$(e,i,e.position,!1)}return!0}function mr(e,r){var i,t=e.tag,n=e.anchor,l=[],o,a=!1,c;if(e.firstTabInLine!==-1)return!1;for(e.anchor!==null&&(e.anchorMap[e.anchor]=l),c=e.input.charCodeAt(e.position);c!==0&&(e.firstTabInLine!==-1&&(e.position=e.firstTabInLine,x(e,"tab characters must not be used in indentation")),!(c!==45||(o=e.input.charCodeAt(e.position+1),!B(o))));){if(a=!0,e.position++,C(e,!0,-1)&&e.lineIndent<=r){l.push(null),c=e.input.charCodeAt(e.position);continue}if(i=e.line,re(e,r,Gr,!1,!0),l.push(e.result),C(e,!0,-1),c=e.input.charCodeAt(e.position),(e.line===i||e.lineIndent>r)&&c!==0)x(e,"bad indentation of a sequence entry");else if(e.lineIndent<r)break}return a?(e.tag=t,e.anchor=n,e.kind="sequence",e.result=l,!0):!1}function Rn(e,r,i){var t,n,l,o,a,c,f=e.tag,s=e.anchor,u={},h=Object.create(null),p=null,g=null,d=null,v=!1,E=!1,m;if(e.firstTabInLine!==-1)return!1;for(e.anchor!==null&&(e.anchorMap[e.anchor]=u),m=e.input.charCodeAt(e.position);m!==0;){if(!v&&e.firstTabInLine!==-1&&(e.position=e.firstTabInLine,x(e,"tab characters must not be used in indentation")),t=e.input.charCodeAt(e.position+1),l=e.line,(m===63||m===58)&&B(t))m===63?(v&&(ee(e,u,h,p,g,null,o,a,c),p=g=d=null),E=!0,v=!0,n=!0):v?(v=!1,n=!0):x(e,"incomplete explicit mapping pair; a key node is missed; or followed by a non-tabulated empty line"),e.position+=1,m=t;else{if(o=e.line,a=e.lineStart,c=e.position,!re(e,i,qr,!1,!0))break;if(e.line===l){for(m=e.input.charCodeAt(e.position);V(m);)m=e.input.charCodeAt(++e.position);if(m===58)m=e.input.charCodeAt(++e.position),B(m)||x(e,"a whitespace character is expected after the key-value separator within a block mapping"),v&&(ee(e,u,h,p,g,null,o,a,c),p=g=d=null),E=!0,v=!1,n=!1,p=e.tag,g=e.result;else if(E)x(e,"can not read an implicit mapping pair; a colon is missed");else return e.tag=f,e.anchor=s,!0}else if(E)x(e,"can not read a block mapping entry; a multiline key may not be an implicit key");else return e.tag=f,e.anchor=s,!0}if((e.line===l||e.lineIndent>r)&&(v&&(o=e.line,a=e.lineStart,c=e.position),re(e,r,Ee,!0,n)&&(v?g=e.result:d=e.result),v||(ee(e,u,h,p,g,d,o,a,c),p=g=d=null),C(e,!0,-1),m=e.input.charCodeAt(e.position)),(e.line===l||e.lineIndent>r)&&m!==0)x(e,"bad indentation of a mapping entry");else if(e.lineIndent<r)break}return v&&ee(e,u,h,p,g,null,o,a,c),E&&(e.tag=f,e.anchor=s,e.kind="mapping",e.result=u),E}function Pn(e){var r,i=!1,t=!1,n,l,o;if(o=e.input.charCodeAt(e.position),o!==33)return!1;if(e.tag!==null&&x(e,"duplication of a tag property"),o=e.input.charCodeAt(++e.position),o===60?(i=!0,o=e.input.charCodeAt(++e.position)):o===33?(t=!0,n="!!",o=e.input.charCodeAt(++e.position)):n="!",r=e.position,i){do o=e.input.charCodeAt(++e.position);while(o!==0&&o!==62);e.position<e.length?(l=e.input.slice(r,e.position),o=e.input.charCodeAt(++e.position)):x(e,"unexpected end of the stream within a verbatim tag")}else{for(;o!==0&&!B(o);)o===33&&(t?x(e,"tag suffix cannot contain exclamation marks"):(n=e.input.slice(r-1,e.position+1),Wr.test(n)||x(e,"named tag handle cannot contain such characters"),t=!0,r=e.position+1)),o=e.input.charCodeAt(++e.position);l=e.input.slice(r,e.position),In.test(l)&&x(e,"tag suffix cannot contain flow indicator characters")}l&&!Vr.test(l)&&x(e,"tag name cannot contain such characters: "+l);try{l=decodeURIComponent(l)}catch{x(e,"tag name is malformed: "+l)}return i?e.tag=l:q.call(e.tagMap,n)?e.tag=e.tagMap[n]+l:n==="!"?e.tag="!"+l:n==="!!"?e.tag="tag:yaml.org,2002:"+l:x(e,'undeclared tag handle "'+n+'"'),!0}function Hn(e){var r,i;if(i=e.input.charCodeAt(e.position),i!==38)return!1;for(e.anchor!==null&&x(e,"duplication of an anchor property"),i=e.input.charCodeAt(++e.position),r=e.position;i!==0&&!B(i)&&!J(i);)i=e.input.charCodeAt(++e.position);return e.position===r&&x(e,"name of an anchor node must contain at least one character"),e.anchor=e.input.slice(r,e.position),!0}function Yn(e){var r,i,t;if(t=e.input.charCodeAt(e.position),t!==42)return!1;for(t=e.input.charCodeAt(++e.position),r=e.position;t!==0&&!B(t)&&!J(t);)t=e.input.charCodeAt(++e.position);return e.position===r&&x(e,"name of an alias node must contain at least one character"),i=e.input.slice(r,e.position),q.call(e.anchorMap,i)||x(e,'unidentified alias "'+i+'"'),e.result=e.anchorMap[i],C(e,!0,-1),!0}function re(e,r,i,t,n){var l,o,a,c=1,f=!1,s=!1,u,h,p,g,d,v;if(e.listener!==null&&e.listener("open",e),e.tag=null,e.anchor=null,e.kind=null,e.result=null,l=o=a=Ee===i||Gr===i,t&&C(e,!0,-1)&&(f=!0,e.lineIndent>r?c=1:e.lineIndent===r?c=0:e.lineIndent<r&&(c=-1)),c===1)for(;Pn(e)||Hn(e);)C(e,!0,-1)?(f=!0,a=l,e.lineIndent>r?c=1:e.lineIndent===r?c=0:e.lineIndent<r&&(c=-1)):a=!1;if(a&&(a=f||n),(c===1||Ee===i)&&(we===i||qr===i?d=r:d=r+1,v=e.position-e.lineStart,c===1?a&&(mr(e,v)||Rn(e,v,d))||Un(e,d)?s=!0:(o&&Nn(e,d)||On(e,d)||Bn(e,d)?s=!0:Yn(e)?(s=!0,(e.tag!==null||e.anchor!==null)&&x(e,"alias node should not have any properties")):Mn(e,d,we===i)&&(s=!0,e.tag===null&&(e.tag="?")),e.anchor!==null&&(e.anchorMap[e.anchor]=e.result)):c===0&&(s=a&&mr(e,v))),e.tag===null)e.anchor!==null&&(e.anchorMap[e.anchor]=e.result);else if(e.tag==="?"){for(e.result!==null&&e.kind!=="scalar"&&x(e,'unacceptable node kind for !<?> tag; it should be "scalar", not "'+e.kind+'"'),u=0,h=e.implicitTypes.length;u<h;u+=1)if(g=e.implicitTypes[u],g.resolve(e.result)){e.result=g.construct(e.result),e.tag=g.tag,e.anchor!==null&&(e.anchorMap[e.anchor]=e.result);break}}else if(e.tag!=="!"){if(q.call(e.typeMap[e.kind||"fallback"],e.tag))g=e.typeMap[e.kind||"fallback"][e.tag];else for(g=null,p=e.typeMap.multi[e.kind||"fallback"],u=0,h=p.length;u<h;u+=1)if(e.tag.slice(0,p[u].tag.length)===p[u].tag){g=p[u];break}g||x(e,"unknown tag !<"+e.tag+">"),e.result!==null&&g.kind!==e.kind&&x(e,"unacceptable node kind for !<"+e.tag+'> tag; it should be "'+g.kind+'", not "'+e.kind+'"'),g.resolve(e.result,e.tag)?(e.result=g.construct(e.result,e.tag),e.anchor!==null&&(e.anchorMap[e.anchor]=e.result)):x(e,"cannot resolve a node with !<"+e.tag+"> explicit tag")}return e.listener!==null&&e.listener("close",e),e.tag!==null||e.anchor!==null||s}function jn(e){var r=e.position,i,t,n,l=!1,o;for(e.version=null,e.checkLineBreaks=e.legacy,e.tagMap=Object.create(null),e.anchorMap=Object.create(null);(o=e.input.charCodeAt(e.position))!==0&&(C(e,!0,-1),o=e.input.charCodeAt(e.position),!(e.lineIndent>0||o!==37));){for(l=!0,o=e.input.charCodeAt(++e.position),i=e.position;o!==0&&!B(o);)o=e.input.charCodeAt(++e.position);for(t=e.input.slice(i,e.position),n=[],t.length<1&&x(e,"directive name must not be less than one character in length");o!==0;){for(;V(o);)o=e.input.charCodeAt(++e.position);if(o===35){do o=e.input.charCodeAt(++e.position);while(o!==0&&!j(o));break}if(j(o))break;for(i=e.position;o!==0&&!B(o);)o=e.input.charCodeAt(++e.position);n.push(e.input.slice(i,e.position))}o!==0&&qe(e),q.call(dr,t)?dr[t](e,t,n):Se(e,'unknown document directive "'+t+'"')}if(C(e,!0,-1),e.lineIndent===0&&e.input.charCodeAt(e.position)===45&&e.input.charCodeAt(e.position+1)===45&&e.input.charCodeAt(e.position+2)===45?(e.position+=3,C(e,!0,-1)):l&&x(e,"directives end mark is expected"),re(e,e.lineIndent-1,Ee,!1,!0),C(e,!0,-1),e.checkLineBreaks&&Tn.test(e.input.slice(r,e.position))&&Se(e,"non-ASCII line breaks are interpreted as content"),e.documents.push(e.result),e.position===e.lineStart&&Te(e)){e.input.charCodeAt(e.position)===46&&(e.position+=3,C(e,!0,-1));return}if(e.position<e.length-1)x(e,"end of the stream or a document separator is expected");else return}function Jr(e,r){e=String(e),r=r||{},e.length!==0&&(e.charCodeAt(e.length-1)!==10&&e.charCodeAt(e.length-1)!==13&&(e+=`
+`),e.charCodeAt(0)===65279&&(e=e.slice(1)));var i=new Dn(e,r),t=e.indexOf("\0");for(t!==-1&&(i.position=t,x(i,"null byte is not allowed in input")),i.input+="\0";i.input.charCodeAt(i.position)===32;)i.lineIndent+=1,i.position+=1;for(;i.position<i.length-1;)jn(i);return i.documents}function Kn(e,r,i){r!==null&&typeof r=="object"&&typeof i>"u"&&(i=r,r=null);var t=Jr(e,i);if(typeof r!="function")return t;for(var n=0,l=t.length;n<l;n+=1)r(t[n])}function zn(e,r){var i=Jr(e,r);if(i.length!==0){if(i.length===1)return i[0];throw new k("expected a single document in the stream, but found more")}}var $n=Kn,qn=zn,ei={loadAll:$n,load:qn},ri=Object.prototype.toString,ii=Object.prototype.hasOwnProperty,We=65279,Gn=9,ae=10,Wn=13,Vn=32,Xn=33,Qn=34,He=35,Zn=37,Jn=38,et=39,rt=42,ni=44,it=45,Ce=58,nt=61,tt=62,ot=63,lt=64,ti=91,oi=93,at=96,li=123,ct=124,ai=125,b={};b[0]="\\0";b[7]="\\a";b[8]="\\b";b[9]="\\t";b[10]="\\n";b[11]="\\v";b[12]="\\f";b[13]="\\r";b[27]="\\e";b[34]='\\"';b[92]="\\\\";b[133]="\\N";b[160]="\\_";b[8232]="\\L";b[8233]="\\P";var ft=["y","Y","yes","Yes","YES","on","On","ON","n","N","no","No","NO","off","Off","OFF"],ut=/^[-+]?[0-9_]+(?::[0-9_]+)+(?:\.[0-9_]*)?$/;function st(e,r){var i,t,n,l,o,a,c;if(r===null)return{};for(i={},t=Object.keys(r),n=0,l=t.length;n<l;n+=1)o=t[n],a=String(r[o]),o.slice(0,2)==="!!"&&(o="tag:yaml.org,2002:"+o.slice(2)),c=e.compiledTypeMap.fallback[o],c&&ii.call(c.styleAliases,a)&&(a=c.styleAliases[a]),i[o]=a;return i}function ht(e){var r,i,t;if(r=e.toString(16).toUpperCase(),e<=255)i="x",t=2;else if(e<=65535)i="u",t=4;else if(e<=4294967295)i="U",t=8;else throw new k("code point within a string may not be greater than 0xFFFFFFFF");return"\\"+i+T.repeat("0",t-r.length)+r}var pt=1,ce=2;function dt(e){this.schema=e.schema||$e,this.indent=Math.max(1,e.indent||2),this.noArrayIndent=e.noArrayIndent||!1,this.skipInvalid=e.skipInvalid||!1,this.flowLevel=T.isNothing(e.flowLevel)?-1:e.flowLevel,this.styleMap=st(this.schema,e.styles||null),this.sortKeys=e.sortKeys||!1,this.lineWidth=e.lineWidth||80,this.noRefs=e.noRefs||!1,this.noCompatMode=e.noCompatMode||!1,this.condenseFlow=e.condenseFlow||!1,this.quotingType=e.quotingType==='"'?ce:pt,this.forceQuotes=e.forceQuotes||!1,this.replacer=typeof e.replacer=="function"?e.replacer:null,this.implicitTypes=this.schema.compiledImplicit,this.explicitTypes=this.schema.compiledExplicit,this.tag=null,this.result="",this.duplicates=[],this.usedDuplicates=null}function gr(e,r){for(var i=T.repeat(" ",r),t=0,n=-1,l="",o,a=e.length;t<a;)n=e.indexOf(`
+`,t),n===-1?(o=e.slice(t),t=a):(o=e.slice(t,n+1),t=n+1),o.length&&o!==`
+`&&(l+=i),l+=o;return l}function Ye(e,r){return`
+`+T.repeat(" ",e.indent*r)}function xt(e,r){var i,t,n;for(i=0,t=e.implicitTypes.length;i<t;i+=1)if(n=e.implicitTypes[i],n.resolve(r))return!0;return!1}function _e(e){return e===Vn||e===Gn}function fe(e){return 32<=e&&e<=126||161<=e&&e<=55295&&e!==8232&&e!==8233||57344<=e&&e<=65533&&e!==We||65536<=e&&e<=1114111}function vr(e){return fe(e)&&e!==We&&e!==Wn&&e!==ae}function yr(e,r,i){var t=vr(e),n=t&&!_e(e);return(i?t:t&&e!==ni&&e!==ti&&e!==oi&&e!==li&&e!==ai)&&e!==He&&!(r===Ce&&!n)||vr(r)&&!_e(r)&&e===He||r===Ce&&n}function mt(e){return fe(e)&&e!==We&&!_e(e)&&e!==it&&e!==ot&&e!==Ce&&e!==ni&&e!==ti&&e!==oi&&e!==li&&e!==ai&&e!==He&&e!==Jn&&e!==rt&&e!==Xn&&e!==ct&&e!==nt&&e!==tt&&e!==et&&e!==Qn&&e!==Zn&&e!==lt&&e!==at}function gt(e){return!_e(e)&&e!==Ce}function oe(e,r){var i=e.charCodeAt(r),t;return i>=55296&&i<=56319&&r+1<e.length&&(t=e.charCodeAt(r+1),t>=56320&&t<=57343)?(i-55296)*1024+t-56320+65536:i}function ci(e){var r=/^\n* /;return r.test(e)}var fi=1,je=2,ui=3,si=4,Z=5;function vt(e,r,i,t,n,l,o,a){var c,f=0,s=null,u=!1,h=!1,p=t!==-1,g=-1,d=mt(oe(e,0))&&gt(oe(e,e.length-1));if(r||o)for(c=0;c<e.length;f>=65536?c+=2:c++){if(f=oe(e,c),!fe(f))return Z;d=d&&yr(f,s,a),s=f}else{for(c=0;c<e.length;f>=65536?c+=2:c++){if(f=oe(e,c),f===ae)u=!0,p&&(h=h||c-g-1>t&&e[g+1]!==" ",g=c);else if(!fe(f))return Z;d=d&&yr(f,s,a),s=f}h=h||p&&c-g-1>t&&e[g+1]!==" "}return!u&&!h?d&&!o&&!n(e)?fi:l===ce?Z:je:i>9&&ci(e)?Z:o?l===ce?Z:je:h?si:ui}function yt(e,r,i,t,n){e.dump=(function(){if(r.length===0)return e.quotingType===ce?'""':"''";if(!e.noCompatMode&&(ft.indexOf(r)!==-1||ut.test(r)))return e.quotingType===ce?'"'+r+'"':"'"+r+"'";var l=e.indent*Math.max(1,i),o=e.lineWidth===-1?-1:Math.max(Math.min(e.lineWidth,40),e.lineWidth-l),a=t||e.flowLevel>-1&&i>=e.flowLevel;function c(f){return xt(e,f)}switch(vt(r,a,e.indent,o,c,e.quotingType,e.forceQuotes&&!t,n)){case fi:return r;case je:return"'"+r.replace(/'/g,"''")+"'";case ui:return"|"+Ar(r,e.indent)+wr(gr(r,l));case si:return">"+Ar(r,e.indent)+wr(gr(At(r,o),l));case Z:return'"'+wt(r)+'"';default:throw new k("impossible error: invalid scalar style")}})()}function Ar(e,r){var i=ci(e)?String(r):"",t=e[e.length-1]===`
+`,n=t&&(e[e.length-2]===`
+`||e===`
+`),l=n?"+":t?"":"-";return i+l+`
+`}function wr(e){return e[e.length-1]===`
+`?e.slice(0,-1):e}function At(e,r){for(var i=/(\n+)([^\n]*)/g,t=(function(){var f=e.indexOf(`
+`);return f=f!==-1?f:e.length,i.lastIndex=f,Er(e.slice(0,f),r)})(),n=e[0]===`
+`||e[0]===" ",l,o;o=i.exec(e);){var a=o[1],c=o[2];l=c[0]===" ",t+=a+(!n&&!l&&c!==""?`
+`:"")+Er(c,r),n=l}return t}function Er(e,r){if(e===""||e[0]===" ")return e;for(var i=/ [^ ]/g,t,n=0,l,o=0,a=0,c="";t=i.exec(e);)a=t.index,a-n>r&&(l=o>n?o:a,c+=`
+`+e.slice(n,l),n=l+1),o=a;return c+=`
+`,e.length-n>r&&o>n?c+=e.slice(n,o)+`
+`+e.slice(o+1):c+=e.slice(n),c.slice(1)}function wt(e){for(var r="",i=0,t,n=0;n<e.length;i>=65536?n+=2:n++)i=oe(e,n),t=b[i],!t&&fe(i)?(r+=e[n],i>=65536&&(r+=e[n+1])):r+=t||ht(i);return r}function Et(e,r,i){var t="",n=e.tag,l,o,a;for(l=0,o=i.length;l<o;l+=1)a=i[l],e.replacer&&(a=e.replacer.call(i,String(l),a)),(K(e,r,a,!1,!1)||typeof a>"u"&&K(e,r,null,!1,!1))&&(t!==""&&(t+=","+(e.condenseFlow?"":" ")),t+=e.dump);e.tag=n,e.dump="["+t+"]"}function Sr(e,r,i,t){var n="",l=e.tag,o,a,c;for(o=0,a=i.length;o<a;o+=1)c=i[o],e.replacer&&(c=e.replacer.call(i,String(o),c)),(K(e,r+1,c,!0,!0,!1,!0)||typeof c>"u"&&K(e,r+1,null,!0,!0,!1,!0))&&((!t||n!=="")&&(n+=Ye(e,r)),e.dump&&ae===e.dump.charCodeAt(0)?n+="-":n+="- ",n+=e.dump);e.tag=l,e.dump=n||"[]"}function St(e,r,i){var t="",n=e.tag,l=Object.keys(i),o,a,c,f,s;for(o=0,a=l.length;o<a;o+=1)s="",t!==""&&(s+=", "),e.condenseFlow&&(s+='"'),c=l[o],f=i[c],e.replacer&&(f=e.replacer.call(i,c,f)),K(e,r,c,!1,!1)&&(e.dump.length>1024&&(s+="? "),s+=e.dump+(e.condenseFlow?'"':"")+":"+(e.condenseFlow?"":" "),K(e,r,f,!1,!1)&&(s+=e.dump,t+=s));e.tag=n,e.dump="{"+t+"}"}function Ct(e,r,i,t){var n="",l=e.tag,o=Object.keys(i),a,c,f,s,u,h;if(e.sortKeys===!0)o.sort();else if(typeof e.sortKeys=="function")o.sort(e.sortKeys);else if(e.sortKeys)throw new k("sortKeys must be a boolean or a function");for(a=0,c=o.length;a<c;a+=1)h="",(!t||n!=="")&&(h+=Ye(e,r)),f=o[a],s=i[f],e.replacer&&(s=e.replacer.call(i,f,s)),K(e,r+1,f,!0,!0,!0)&&(u=e.tag!==null&&e.tag!=="?"||e.dump&&e.dump.length>1024,u&&(e.dump&&ae===e.dump.charCodeAt(0)?h+="?":h+="? "),h+=e.dump,u&&(h+=Ye(e,r)),K(e,r+1,s,!0,u)&&(e.dump&&ae===e.dump.charCodeAt(0)?h+=":":h+=": ",h+=e.dump,n+=h));e.tag=l,e.dump=n||"{}"}function Cr(e,r,i){var t,n,l,o,a,c;for(n=i?e.explicitTypes:e.implicitTypes,l=0,o=n.length;l<o;l+=1)if(a=n[l],(a.instanceOf||a.predicate)&&(!a.instanceOf||typeof r=="object"&&r instanceof a.instanceOf)&&(!a.predicate||a.predicate(r))){if(i?a.multi&&a.representName?e.tag=a.representName(r):e.tag=a.tag:e.tag="?",a.represent){if(c=e.styleMap[a.tag]||a.defaultStyle,ri.call(a.represent)==="[object Function]")t=a.represent(r,c);else if(ii.call(a.represent,c))t=a.represent[c](r,c);else throw new k("!<"+a.tag+'> tag resolver accepts not "'+c+'" style');e.dump=t}return!0}return!1}function K(e,r,i,t,n,l,o){e.tag=null,e.dump=i,Cr(e,i,!1)||Cr(e,i,!0);var a=ri.call(e.dump),c=t,f;t&&(t=e.flowLevel<0||e.flowLevel>r);var s=a==="[object Object]"||a==="[object Array]",u,h;if(s&&(u=e.duplicates.indexOf(i),h=u!==-1),(e.tag!==null&&e.tag!=="?"||h||e.indent!==2&&r>0)&&(n=!1),h&&e.usedDuplicates[u])e.dump="*ref_"+u;else{if(s&&h&&!e.usedDuplicates[u]&&(e.usedDuplicates[u]=!0),a==="[object Object]")t&&Object.keys(e.dump).length!==0?(Ct(e,r,e.dump,n),h&&(e.dump="&ref_"+u+e.dump)):(St(e,r,e.dump),h&&(e.dump="&ref_"+u+" "+e.dump));else if(a==="[object Array]")t&&e.dump.length!==0?(e.noArrayIndent&&!o&&r>0?Sr(e,r-1,e.dump,n):Sr(e,r,e.dump,n),h&&(e.dump="&ref_"+u+e.dump)):(Et(e,r,e.dump),h&&(e.dump="&ref_"+u+" "+e.dump));else if(a==="[object String]")e.tag!=="?"&&yt(e,e.dump,r,l,c);else{if(a==="[object Undefined]")return!1;if(e.skipInvalid)return!1;throw new k("unacceptable kind of an object to dump "+a)}e.tag!==null&&e.tag!=="?"&&(f=encodeURI(e.tag[0]==="!"?e.tag.slice(1):e.tag).replace(/!/g,"%21"),e.tag[0]==="!"?f="!"+f:f.slice(0,18)==="tag:yaml.org,2002:"?f="!!"+f.slice(18):f="!<"+f+">",e.dump=f+" "+e.dump)}return!0}function _t(e,r){var i=[],t=[],n,l;for(Ke(e,i,t),n=0,l=t.length;n<l;n+=1)r.duplicates.push(i[t[n]]);r.usedDuplicates=new Array(l)}function Ke(e,r,i){var t,n,l;if(e!==null&&typeof e=="object")if(n=r.indexOf(e),n!==-1)i.indexOf(n)===-1&&i.push(n);else if(r.push(e),Array.isArray(e))for(n=0,l=e.length;n<l;n+=1)Ke(e[n],r,i);else for(t=Object.keys(e),n=0,l=t.length;n<l;n+=1)Ke(e[t[n]],r,i)}function Tt(e,r){r=r||{};var i=new dt(r);i.noRefs||_t(e,i);var t=e;return i.replacer&&(t=i.replacer.call({"":t},"",t)),K(i,0,t,!0,!0)?i.dump+`
+`:""}var It=Tt,Lt={dump:It};function Ve(e,r){return function(){throw new Error("Function yaml."+e+" is removed in js-yaml 4. Use yaml."+r+" instead, which is now safe by default.")}}var Ft=F,bt=Ir,kt=kr,Dt=Ur,Mt=Nr,Ot=$e,Bt=ei.load,Ut=ei.loadAll,Nt=Lt.dump,Rt=k,Pt={binary:jr,float:Br,map:br,null:Dr,pairs:zr,set:$r,timestamp:Hr,bool:Mr,int:Or,merge:Yr,omap:Kr,seq:Fr,str:Lr},Ht=Ve("safeLoad","load"),Yt=Ve("safeLoadAll","loadAll"),jt=Ve("safeDump","dump"),Kt={Type:Ft,Schema:bt,FAILSAFE_SCHEMA:kt,JSON_SCHEMA:Dt,CORE_SCHEMA:Mt,DEFAULT_SCHEMA:Ot,load:Bt,loadAll:Ut,dump:Nt,YAMLException:Rt,types:Pt,safeLoad:Ht,safeLoadAll:Yt,safeDump:jt},hi=Kt;var zt=ArrayBuffer,S=Uint8Array,Ie=Uint16Array,$t=Int16Array;var Le=Int32Array,Xe=function(e,r,i){if(S.prototype.slice)return S.prototype.slice.call(e,r,i);(r==null||r<0)&&(r=0),(i==null||i>e.length)&&(i=e.length);var t=new S(i-r);return t.set(e.subarray(r,i)),t},se=function(e,r,i,t){if(S.prototype.fill)return S.prototype.fill.call(e,r,i,t);for((i==null||i<0)&&(i=0),(t==null||t>e.length)&&(t=e.length);i<t;++i)e[i]=r;return e},qt=function(e,r,i,t){if(S.prototype.copyWithin)return S.prototype.copyWithin.call(e,r,i,t);for((i==null||i<0)&&(i=0),(t==null||t>e.length)&&(t=e.length);i<t;)e[r++]=e[i++]};var Gt=["invalid zstd data","window size too large (>2046MB)","invalid block type","FSE accuracy too high","match distance too far back","unexpected EOF"],_=function(e,r,i){var t=new Error(r||Gt[e]);if(t.code=e,Error.captureStackTrace&&Error.captureStackTrace(t,_),!i)throw t;return t},pi=function(e,r,i){for(var t=0,n=0;t<i;++t)n|=e[r++]<<(t<<3);return n},Wt=function(e,r){return(e[r]|e[r+1]<<8|e[r+2]<<16|e[r+3]<<24)>>>0},Vt=function(e,r){var i=e[0]|e[1]<<8|e[2]<<16;if(i==3126568&&e[3]==253){var t=e[4],n=t>>5&1,l=t>>2&1,o=t&3,a=t>>6;t&8&&_(0);var c=6-n,f=o==3?4:o,s=pi(e,c,f);c+=f;var u=a?1<<a:n,h=pi(e,c,u)+(a==1&&256),p=h;if(!n){var g=1<<10+(e[5]>>3);p=g+(g>>3)*(e[5]&7)}p>2145386496&&_(1);var d=new S((r==1?h||p:r?0:p)+12);return d[0]=1,d[4]=4,d[8]=8,{b:c+u,y:0,l:0,d:s,w:r&&r!=1?r:d.subarray(12),e:p,o:new Le(d.buffer,0,3),u:h,c:l,m:Math.min(131072,p)}}else if((i>>4|e[3]<<20)==25481893)return Wt(e,4)+8;_(0)},X=function(e){for(var r=0;1<<r<=e;++r);return r-1},he=function(e,r,i){var t=(r<<3)+4,n=(e[r]&15)+5;n>i&&_(3);for(var l=1<<n,o=l,a=-1,c=-1,f=-1,s=l,u=new zt(512+(l<<2)),h=new $t(u,0,256),p=new Ie(u,0,256),g=new Ie(u,512,l),d=512+(l<<1),v=new S(u,d,l),E=new S(u,d+l);a<255&&o>0;){var m=X(o+1),I=t>>3,z=(1<<m+1)-1,L=(e[I]|e[I+1]<<8|e[I+2]<<16)>>(t&7)&z,y=(1<<m)-1,D=z-o-1,N=L&y;if(N<D?(t+=m,L=N):(t+=m+1,L>y&&(L-=D)),h[++a]=--L,L==-1?(o+=L,v[--s]=a):o-=L,!L)do{var P=t>>3;c=(e[P]|e[P+1]<<8)>>(t&7)&3,t+=2,a+=c}while(c==3)}(a>255||o)&&_(0);for(var M=0,H=(l>>1)+(l>>3)+3,Y=l-1,R=0;R<=a;++R){var w=h[R];if(w<1){p[R]=-w;continue}for(f=0;f<w;++f){v[M]=R;do M=M+H&Y;while(M>=s)}}for(M&&_(0),f=0;f<l;++f){var A=p[v[f]]++,O=E[f]=n-X(A);g[f]=(A<<O)-l}return[t+7>>3,{b:n,s:v,n:E,t:g}]},Xt=function(e,r){var i=0,t=-1,n=new S(292),l=e[r],o=n.subarray(0,256),a=n.subarray(256,268),c=new Ie(n.buffer,268);if(l<128){var f=he(e,r+1,6),s=f[0],u=f[1];r+=l;var h=s<<3,p=e[r];p||_(0);for(var g=0,d=0,v=u.b,E=v,m=(++r<<3)-8+X(p);m-=v,!(m<h);){var I=m>>3;if(g+=(e[I]|e[I+1]<<8)>>(m&7)&(1<<v)-1,o[++t]=u.s[g],m-=E,m<h)break;I=m>>3,d+=(e[I]|e[I+1]<<8)>>(m&7)&(1<<E)-1,o[++t]=u.s[d],v=u.n[g],g=u.t[g],E=u.n[d],d=u.t[d]}++t>255&&_(0)}else{for(t=l-127;i<t;i+=2){var z=e[++r];o[i]=z>>4,o[i+1]=z&15}++r}var L=0;for(i=0;i<t;++i){var y=o[i];y>11&&_(0),L+=y&&1<<y-1}var D=X(L)+1,N=1<<D,P=N-L;for(P&P-1&&_(0),o[t++]=X(P)+1,i=0;i<t;++i){var y=o[i];++a[o[i]=y&&D+1-y]}var M=new S(N<<1),H=M.subarray(0,N),Y=M.subarray(N);for(c[D]=0,i=D;i>0;--i){var R=c[i];se(Y,i,R,c[i-1]=R+a[i]*(1<<D-i))}for(c[0]!=N&&_(0),i=0;i<t;++i){var w=o[i];if(w){var A=c[w];se(H,i,A,c[w]=A+(1<<D-w))}}return[r,{n:Y,b:D,s:H}]},Qt=he(new S([81,16,99,140,49,198,24,99,12,33,196,24,99,102,102,134,70,146,4]),0,6)[1],Zt=he(new S([33,20,196,24,99,140,33,132,16,66,8,33,132,16,66,8,33,68,68,68,68,68,68,68,68,36,9]),0,6)[1],Jt=he(new S([32,132,16,66,102,70,68,68,68,68,36,73,2]),0,5)[1],di=function(e,r){for(var i=e.length,t=new Le(i),n=0;n<i;++n)t[n]=r,r+=1<<e[n];return t},Qe=new S(new Le([0,0,0,0,16843009,50528770,134678020,202050057,269422093]).buffer,0,36),eo=di(Qe,0),Ze=new S(new Le([0,0,0,0,0,0,0,0,16843009,50528770,117769220,185207048,252579084,16]).buffer,0,53),ro=di(Ze,3),ue=function(e,r,i){var t=e.length,n=r.length,l=e[t-1],o=(1<<i.b)-1,a=-i.b;l||_(0);for(var c=0,f=i.b,s=(t<<3)-8+X(l)-f,u=-1;s>a&&u<n;){var h=s>>3,p=(e[h]|e[h+1]<<8|e[h+2]<<16)>>(s&7);c=(c<<f|p)&o,r[++u]=i.s[c],s-=f=i.n[c]}(s!=a||u+1!=n)&&_(0)},io=function(e,r,i){var t=6,n=r.length,l=n+3>>2,o=l<<1,a=l+o;ue(e.subarray(t,t+=e[0]|e[1]<<8),r.subarray(0,l),i),ue(e.subarray(t,t+=e[2]|e[3]<<8),r.subarray(l,o),i),ue(e.subarray(t,t+=e[4]|e[5]<<8),r.subarray(o,a),i),ue(e.subarray(t),r.subarray(a),i)},no=function(e,r,i){var t,n=r.b,l=e[n],o=l>>1&3;r.l=l&1;var a=l>>3|e[n+1]<<5|e[n+2]<<13,c=(n+=3)+a;if(o==1)return n>=e.length?void 0:(r.b=n+1,i?(se(i,e[n],r.y,r.y+=a),i):se(new S(a),e[n]));if(!(c>e.length)){if(o==0)return r.b=c,i?(i.set(e.subarray(n,c),r.y),r.y+=a,i):Xe(e,n,c);if(o==2){var f=e[n],s=f&3,u=f>>2&3,h=f>>4,p=0,g=0;s<2?u&1?h|=e[++n]<<4|(u&2&&e[++n]<<12):h=f>>3:(g=u,u<2?(h|=(e[++n]&63)<<4,p=e[n]>>6|e[++n]<<2):u==2?(h|=e[++n]<<4|(e[++n]&3)<<12,p=e[n]>>2|e[++n]<<6):(h|=e[++n]<<4|(e[++n]&63)<<12,p=e[n]>>6|e[++n]<<2|e[++n]<<10)),++n;var d=i?i.subarray(r.y,r.y+r.m):new S(r.m),v=d.length-h;if(s==0)d.set(e.subarray(n,n+=h),v);else if(s==1)se(d,e[n++],v);else{var E=r.h;if(s==2){var m=Xt(e,n);p+=n-(n=m[0]),r.h=E=m[1]}else E||_(0);(g?io:ue)(e.subarray(n,n+=p),d.subarray(v),E)}var I=e[n++];if(I){I==255?I=(e[n++]|e[n++]<<8)+32512:I>127&&(I=I-128<<8|e[n++]);var z=e[n++];z&3&&_(0);for(var L=[Zt,Jt,Qt],y=2;y>-1;--y){var D=z>>(y<<1)+2&3;if(D==1){var N=new S([0,0,e[n++]]);L[y]={s:N.subarray(2,3),n:N.subarray(0,1),t:new Ie(N.buffer,0,1),b:0}}else D==2?(t=he(e,n,9-(y&1)),n=t[0],L[y]=t[1]):D==3&&(r.t||_(0),L[y]=r.t[y])}var P=r.t=L,M=P[0],H=P[1],Y=P[2],R=e[c-1];R||_(0);var w=(c<<3)-8+X(R)-Y.b,A=w>>3,O=0,me=(e[A]|e[A+1]<<8)>>(w&7)&(1<<Y.b)-1;A=(w-=H.b)>>3;var ge=(e[A]|e[A+1]<<8)>>(w&7)&(1<<H.b)-1;A=(w-=M.b)>>3;var ve=(e[A]|e[A+1]<<8)>>(w&7)&(1<<M.b)-1;for(++I;--I;){var Oe=Y.s[me],or=Y.n[me],Be=M.s[ve],lr=M.n[ve],ar=H.s[ge],cr=H.n[ge];A=(w-=ar)>>3;var fr=1<<ar,G=fr+((e[A]|e[A+1]<<8|e[A+2]<<16|e[A+3]<<24)>>>(w&7)&fr-1);A=(w-=Ze[Be])>>3;var ie=ro[Be]+((e[A]|e[A+1]<<8|e[A+2]<<16)>>(w&7)&(1<<Ze[Be])-1);A=(w-=Qe[Oe])>>3;var ye=eo[Oe]+((e[A]|e[A+1]<<8|e[A+2]<<16)>>(w&7)&(1<<Qe[Oe])-1);if(A=(w-=or)>>3,me=Y.t[me]+((e[A]|e[A+1]<<8)>>(w&7)&(1<<or)-1),A=(w-=lr)>>3,ve=M.t[ve]+((e[A]|e[A+1]<<8)>>(w&7)&(1<<lr)-1),A=(w-=cr)>>3,ge=H.t[ge]+((e[A]|e[A+1]<<8)>>(w&7)&(1<<cr)-1),G>3)r.o[2]=r.o[1],r.o[1]=r.o[0],r.o[0]=G-=3;else{var Ae=G-(ye!=0);Ae?(G=Ae==3?r.o[0]-1:r.o[Ae],Ae>1&&(r.o[2]=r.o[1]),r.o[1]=r.o[0],r.o[0]=G):G=r.o[0]}for(var y=0;y<ye;++y)d[O+y]=d[v+y];O+=ye,v+=ye;var ne=O-G;if(ne<0){var te=-ne,Ei=r.e+ne;te>ie&&(te=ie);for(var y=0;y<te;++y)d[O+y]=r.w[Ei+y];O+=te,ie-=te,ne=0}for(var y=0;y<ie;++y)d[O+y]=d[ne+y];O+=ie}if(O!=v)for(;v<d.length;)d[O++]=d[v++];else O=d.length;i?r.y+=O:d=Xe(d,0,O)}else if(i){if(r.y+=h,v)for(var y=0;y<h;++y)d[y]=d[v+y]}else v&&(d=Xe(d,v));return r.b=c,d}_(2)}},to=function(e,r){if(e.length==1)return e[0];for(var i=new S(r),t=0,n=0;t<e.length;++t){var l=e[t];i.set(l,n),n+=l.length}return i};function xi(e,r){for(var i=[],t=+!r,n=0,l=0;e.length;){var o=Vt(e,t||r);if(typeof o=="object"){for(t?(r=null,o.w.length==o.u&&(i.push(r=o.w),l+=o.u)):(i.push(r),o.e=0);!o.l;){var a=no(e,o,r);a||_(5),r?o.e=o.y:(i.push(a),l+=a.length,qt(o.w,0,a.length),o.w.set(a,o.w.length-a.length))}n=o.b+o.c*4}else n=o;e=e.subarray(n)}return to(i,l)}var To=new TextEncoder;var oo=4096;function Je(e,r,i){let t=r,n=t+i,l=[],o="";for(;t<n;){let a=e[t++];if((a&128)===0)l.push(a);else if((a&224)===192){let c=e[t++]&63;l.push((a&31)<<6|c)}else if((a&240)===224){let c=e[t++]&63,f=e[t++]&63;l.push((a&31)<<12|c<<6|f)}else if((a&248)===240){let c=e[t++]&63,f=e[t++]&63,s=e[t++]&63,u=(a&7)<<18|c<<12|f<<6|s;u>65535&&(u-=65536,l.push(u>>>10&1023|55296),u=56320|u&1023),l.push(u)}else l.push(a);l.length>=oo&&(o+=String.fromCharCode(...l),l.length=0)}return l.length>0&&(o+=String.fromCharCode(...l)),o}var lo=new TextDecoder,ao=200;function co(e,r,i){let t=e.subarray(r,r+i);return lo.decode(t)}function mi(e,r,i){return i>ao?co(e,r,i):Je(e,r,i)}var Q=class{type;data;constructor(r,i){this.type=r,this.data=i}};var U=class e extends Error{constructor(r){super(r);let i=Object.create(e.prototype);Object.setPrototypeOf(this,i),Object.defineProperty(this,"name",{configurable:!0,enumerable:!1,value:e.name})}};function gi(e,r,i){let t=Math.floor(i/4294967296),n=i;e.setUint32(r,t),e.setUint32(r+4,n)}function Fe(e,r){let i=e.getInt32(r),t=e.getUint32(r+4);return i*4294967296+t}function vi(e,r){let i=e.getUint32(r),t=e.getUint32(r+4);return i*4294967296+t}var fo=-1,uo=4294967296-1,so=17179869184-1;function ho({sec:e,nsec:r}){if(e>=0&&r>=0&&e<=so)if(r===0&&e<=uo){let i=new Uint8Array(4);return new DataView(i.buffer).setUint32(0,e),i}else{let i=e/4294967296,t=e&4294967295,n=new Uint8Array(8),l=new DataView(n.buffer);return l.setUint32(0,r<<2|i&3),l.setUint32(4,t),n}else{let i=new Uint8Array(12),t=new DataView(i.buffer);return t.setUint32(0,r),gi(t,4,e),i}}function po(e){let r=e.getTime(),i=Math.floor(r/1e3),t=(r-i*1e3)*1e6,n=Math.floor(t/1e9);return{sec:i+n,nsec:t-n*1e9}}function xo(e){if(e instanceof Date){let r=po(e);return ho(r)}else return null}function mo(e){let r=new DataView(e.buffer,e.byteOffset,e.byteLength);switch(e.byteLength){case 4:return{sec:r.getUint32(0),nsec:0};case 8:{let i=r.getUint32(0),t=r.getUint32(4),n=(i&3)*4294967296+t,l=i>>>2;return{sec:n,nsec:l}}case 12:{let i=Fe(r,4),t=r.getUint32(0);return{sec:i,nsec:t}}default:throw new U(`Unrecognized data size for timestamp (expected 4, 8, or 12): ${e.length}`)}}function go(e){let r=mo(e);return new Date(r.sec*1e3+r.nsec/1e6)}var yi={type:fo,encode:xo,decode:go};var be=class e{static defaultCodec=new e;__brand;builtInEncoders=[];builtInDecoders=[];encoders=[];decoders=[];constructor(){this.register(yi)}register({type:r,encode:i,decode:t}){if(r>=0)this.encoders[r]=i,this.decoders[r]=t;else{let n=-1-r;this.builtInEncoders[n]=i,this.builtInDecoders[n]=t}}tryToEncode(r,i){for(let t=0;t<this.builtInEncoders.length;t++){let n=this.builtInEncoders[t];if(n!=null){let l=n(r,i);if(l!=null){let o=-1-t;return new Q(o,l)}}}for(let t=0;t<this.encoders.length;t++){let n=this.encoders[t];if(n!=null){let l=n(r,i);if(l!=null){let o=t;return new Q(o,l)}}}return r instanceof Q?r:null}decode(r,i,t){let n=i<0?this.builtInDecoders[-1-i]:this.decoders[i];return n?n(r,i,t):new Q(i,r)}};function vo(e){return e instanceof ArrayBuffer||typeof SharedArrayBuffer<"u"&&e instanceof SharedArrayBuffer}function er(e){return e instanceof Uint8Array?e:ArrayBuffer.isView(e)?new Uint8Array(e.buffer,e.byteOffset,e.byteLength):vo(e)?new Uint8Array(e):Uint8Array.from(e)}function ke(e){return`${e<0?"-":""}0x${Math.abs(e).toString(16).padStart(2,"0")}`}var yo=16,Ao=16,De=class{hit=0;miss=0;caches;maxKeyLength;maxLengthPerKey;constructor(r=yo,i=Ao){this.maxKeyLength=r,this.maxLengthPerKey=i,this.caches=[];for(let t=0;t<this.maxKeyLength;t++)this.caches.push([])}canBeCached(r){return r>0&&r<=this.maxKeyLength}find(r,i,t){let n=this.caches[t-1];e:for(let l of n){let o=l.bytes;for(let a=0;a<t;a++)if(o[a]!==r[i+a])continue e;return l.str}return null}store(r,i){let t=this.caches[r.length-1],n={bytes:r,str:i};t.length>=this.maxLengthPerKey?t[Math.random()*t.length|0]=n:t.push(n)}decode(r,i,t){let n=this.find(r,i,t);if(n!=null)return this.hit++,n;this.miss++;let l=Je(r,i,t),o=Uint8Array.prototype.slice.call(r,i,i+t);return this.store(o,l),l}};var rr="array",xe="map_key",wi="map_value",wo=e=>{if(typeof e=="string"||typeof e=="number")return e;throw new U("The type of key must be string or number but "+typeof e)},ir=class{stack=[];stackHeadPosition=-1;get length(){return this.stackHeadPosition+1}top(){return this.stack[this.stackHeadPosition]}pushArrayState(r){let i=this.getUninitializedStateFromPool();i.type=rr,i.position=0,i.size=r,i.array=new Array(r)}pushMapState(r){let i=this.getUninitializedStateFromPool();i.type=xe,i.readCount=0,i.size=r,i.map={}}getUninitializedStateFromPool(){if(this.stackHeadPosition++,this.stackHeadPosition===this.stack.length){let r={type:void 0,size:0,array:void 0,position:0,readCount:0,map:void 0,key:null};this.stack.push(r)}return this.stack[this.stackHeadPosition]}release(r){if(this.stack[this.stackHeadPosition]!==r)throw new Error("Invalid stack state. Released state is not on top of the stack.");if(r.type===rr){let t=r;t.size=0,t.array=void 0,t.position=0,t.type=void 0}if(r.type===xe||r.type===wi){let t=r;t.size=0,t.map=void 0,t.readCount=0,t.type=void 0}this.stackHeadPosition--}reset(){this.stack.length=0,this.stackHeadPosition=-1}},de=-1,nr=new DataView(new ArrayBuffer(0)),Eo=new Uint8Array(nr.buffer);try{nr.getInt8(0)}catch(e){if(!(e instanceof RangeError))throw new Error("This module is not supported in the current JavaScript engine because DataView does not throw RangeError on out-of-bounds access")}var Ai=new RangeError("Insufficient data"),So=new De,Me=class e{extensionCodec;context;useBigInt64;rawStrings;maxStrLength;maxBinLength;maxArrayLength;maxMapLength;maxExtLength;keyDecoder;mapKeyConverter;totalPos=0;pos=0;view=nr;bytes=Eo;headByte=de;stack=new ir;entered=!1;constructor(r){this.extensionCodec=r?.extensionCodec??be.defaultCodec,this.context=r?.context,this.useBigInt64=r?.useBigInt64??!1,this.rawStrings=r?.rawStrings??!1,this.maxStrLength=r?.maxStrLength??4294967295,this.maxBinLength=r?.maxBinLength??4294967295,this.maxArrayLength=r?.maxArrayLength??4294967295,this.maxMapLength=r?.maxMapLength??4294967295,this.maxExtLength=r?.maxExtLength??4294967295,this.keyDecoder=r?.keyDecoder!==void 0?r.keyDecoder:So,this.mapKeyConverter=r?.mapKeyConverter??wo}clone(){return new e({extensionCodec:this.extensionCodec,context:this.context,useBigInt64:this.useBigInt64,rawStrings:this.rawStrings,maxStrLength:this.maxStrLength,maxBinLength:this.maxBinLength,maxArrayLength:this.maxArrayLength,maxMapLength:this.maxMapLength,maxExtLength:this.maxExtLength,keyDecoder:this.keyDecoder})}reinitializeState(){this.totalPos=0,this.headByte=de,this.stack.reset()}setBuffer(r){let i=er(r);this.bytes=i,this.view=new DataView(i.buffer,i.byteOffset,i.byteLength),this.pos=0}appendBuffer(r){if(this.headByte===de&&!this.hasRemaining(1))this.setBuffer(r);else{let i=this.bytes.subarray(this.pos),t=er(r),n=new Uint8Array(i.length+t.length);n.set(i),n.set(t,i.length),this.setBuffer(n)}}hasRemaining(r){return this.view.byteLength-this.pos>=r}createExtraByteError(r){let{view:i,pos:t}=this;return new RangeError(`Extra ${i.byteLength-t} of ${i.byteLength} byte(s) found at buffer[${r}]`)}decode(r){if(this.entered)return this.clone().decode(r);try{this.entered=!0,this.reinitializeState(),this.setBuffer(r);let i=this.doDecodeSync();if(this.hasRemaining(1))throw this.createExtraByteError(this.pos);return i}finally{this.entered=!1}}*decodeMulti(r){if(this.entered){yield*this.clone().decodeMulti(r);return}try{for(this.entered=!0,this.reinitializeState(),this.setBuffer(r);this.hasRemaining(1);)yield this.doDecodeSync()}finally{this.entered=!1}}async decodeAsync(r){if(this.entered)return this.clone().decodeAsync(r);try{this.entered=!0;let i=!1,t;for await(let a of r){if(i)throw this.entered=!1,this.createExtraByteError(this.totalPos);this.appendBuffer(a);try{t=this.doDecodeSync(),i=!0}catch(c){if(!(c instanceof RangeError))throw c}this.totalPos+=this.pos}if(i){if(this.hasRemaining(1))throw this.createExtraByteError(this.totalPos);return t}let{headByte:n,pos:l,totalPos:o}=this;throw new RangeError(`Insufficient data in parsing ${ke(n)} at ${o} (${l} in the current buffer)`)}finally{this.entered=!1}}decodeArrayStream(r){return this.decodeMultiAsync(r,!0)}decodeStream(r){return this.decodeMultiAsync(r,!1)}async*decodeMultiAsync(r,i){if(this.entered){yield*this.clone().decodeMultiAsync(r,i);return}try{this.entered=!0;let t=i,n=-1;for await(let l of r){if(i&&n===0)throw this.createExtraByteError(this.totalPos);this.appendBuffer(l),t&&(n=this.readArraySize(),t=!1,this.complete());try{for(;yield this.doDecodeSync(),--n!==0;);}catch(o){if(!(o instanceof RangeError))throw o}this.totalPos+=this.pos}}finally{this.entered=!1}}doDecodeSync(){e:for(;;){let r=this.readHeadByte(),i;if(r>=224)i=r-256;else if(r<192)if(r<128)i=r;else if(r<144){let n=r-128;if(n!==0){this.pushMapState(n),this.complete();continue e}else i={}}else if(r<160){let n=r-144;if(n!==0){this.pushArrayState(n),this.complete();continue e}else i=[]}else{let n=r-160;i=this.decodeString(n,0)}else if(r===192)i=null;else if(r===194)i=!1;else if(r===195)i=!0;else if(r===202)i=this.readF32();else if(r===203)i=this.readF64();else if(r===204)i=this.readU8();else if(r===205)i=this.readU16();else if(r===206)i=this.readU32();else if(r===207)this.useBigInt64?i=this.readU64AsBigInt():i=this.readU64();else if(r===208)i=this.readI8();else if(r===209)i=this.readI16();else if(r===210)i=this.readI32();else if(r===211)this.useBigInt64?i=this.readI64AsBigInt():i=this.readI64();else if(r===217){let n=this.lookU8();i=this.decodeString(n,1)}else if(r===218){let n=this.lookU16();i=this.decodeString(n,2)}else if(r===219){let n=this.lookU32();i=this.decodeString(n,4)}else if(r===220){let n=this.readU16();if(n!==0){this.pushArrayState(n),this.complete();continue e}else i=[]}else if(r===221){let n=this.readU32();if(n!==0){this.pushArrayState(n),this.complete();continue e}else i=[]}else if(r===222){let n=this.readU16();if(n!==0){this.pushMapState(n),this.complete();continue e}else i={}}else if(r===223){let n=this.readU32();if(n!==0){this.pushMapState(n),this.complete();continue e}else i={}}else if(r===196){let n=this.lookU8();i=this.decodeBinary(n,1)}else if(r===197){let n=this.lookU16();i=this.decodeBinary(n,2)}else if(r===198){let n=this.lookU32();i=this.decodeBinary(n,4)}else if(r===212)i=this.decodeExtension(1,0);else if(r===213)i=this.decodeExtension(2,0);else if(r===214)i=this.decodeExtension(4,0);else if(r===215)i=this.decodeExtension(8,0);else if(r===216)i=this.decodeExtension(16,0);else if(r===199){let n=this.lookU8();i=this.decodeExtension(n,1)}else if(r===200){let n=this.lookU16();i=this.decodeExtension(n,2)}else if(r===201){let n=this.lookU32();i=this.decodeExtension(n,4)}else throw new U(`Unrecognized type byte: ${ke(r)}`);this.complete();let t=this.stack;for(;t.length>0;){let n=t.top();if(n.type===rr)if(n.array[n.position]=i,n.position++,n.position===n.size)i=n.array,t.release(n);else continue e;else if(n.type===xe){if(i==="__proto__")throw new U("The key __proto__ is not allowed");n.key=this.mapKeyConverter(i),n.type=wi;continue e}else if(n.map[n.key]=i,n.readCount++,n.readCount===n.size)i=n.map,t.release(n);else{n.key=null,n.type=xe;continue e}}return i}}readHeadByte(){return this.headByte===de&&(this.headByte=this.readU8()),this.headByte}complete(){this.headByte=de}readArraySize(){let r=this.readHeadByte();switch(r){case 220:return this.readU16();case 221:return this.readU32();default:{if(r<160)return r-144;throw new U(`Unrecognized array type byte: ${ke(r)}`)}}}pushMapState(r){if(r>this.maxMapLength)throw new U(`Max length exceeded: map length (${r}) > maxMapLengthLength (${this.maxMapLength})`);this.stack.pushMapState(r)}pushArrayState(r){if(r>this.maxArrayLength)throw new U(`Max length exceeded: array length (${r}) > maxArrayLength (${this.maxArrayLength})`);this.stack.pushArrayState(r)}decodeString(r,i){return!this.rawStrings||this.stateIsMapKey()?this.decodeUtf8String(r,i):this.decodeBinary(r,i)}decodeUtf8String(r,i){if(r>this.maxStrLength)throw new U(`Max length exceeded: UTF-8 byte length (${r}) > maxStrLength (${this.maxStrLength})`);if(this.bytes.byteLength<this.pos+i+r)throw Ai;let t=this.pos+i,n;return this.stateIsMapKey()&&this.keyDecoder?.canBeCached(r)?n=this.keyDecoder.decode(this.bytes,t,r):n=mi(this.bytes,t,r),this.pos+=i+r,n}stateIsMapKey(){return this.stack.length>0?this.stack.top().type===xe:!1}decodeBinary(r,i){if(r>this.maxBinLength)throw new U(`Max length exceeded: bin length (${r}) > maxBinLength (${this.maxBinLength})`);if(!this.hasRemaining(r+i))throw Ai;let t=this.pos+i,n=this.bytes.subarray(t,t+r);return this.pos+=i+r,n}decodeExtension(r,i){if(r>this.maxExtLength)throw new U(`Max length exceeded: ext length (${r}) > maxExtLength (${this.maxExtLength})`);let t=this.view.getInt8(this.pos+i),n=this.decodeBinary(r,i+1);return this.extensionCodec.decode(n,t,this.context)}lookU8(){return this.view.getUint8(this.pos)}lookU16(){return this.view.getUint16(this.pos)}lookU32(){return this.view.getUint32(this.pos)}readU8(){let r=this.view.getUint8(this.pos);return this.pos++,r}readI8(){let r=this.view.getInt8(this.pos);return this.pos++,r}readU16(){let r=this.view.getUint16(this.pos);return this.pos+=2,r}readI16(){let r=this.view.getInt16(this.pos);return this.pos+=2,r}readU32(){let r=this.view.getUint32(this.pos);return this.pos+=4,r}readI32(){let r=this.view.getInt32(this.pos);return this.pos+=4,r}readU64(){let r=vi(this.view,this.pos);return this.pos+=8,r}readI64(){let r=Fe(this.view,this.pos);return this.pos+=8,r}readU64AsBigInt(){let r=this.view.getBigUint64(this.pos);return this.pos+=8,r}readI64AsBigInt(){let r=this.view.getBigInt64(this.pos);return this.pos+=8,r}readF32(){let r=this.view.getFloat32(this.pos);return this.pos+=4,r}readF64(){let r=this.view.getFloat64(this.pos);return this.pos+=8,r}};function tr(e,r){return new Me(r).decode(e)}window.PDA_LIBS={yaml:hi,zstdDecompress:xi,msgpackDecode:tr};})();</script>
+<script type="module">
+const { yaml, zstdDecompress, msgpackDecode } = window.PDA_LIBS;
+
+const $ = (id) => document.getElementById(id);
+const DAY = 86400000;
+const NOW = Date.now();
+
+/* ------------------------------------------------------------------ *
+ * Versionsvergleich (conda-ähnlich, passt auch für PEP 440)
+ * ------------------------------------------------------------------ */
+function parseVer(v) {
+  v = String(v).toLowerCase().trim();
+  let epoch = 0;
+  const bang = v.indexOf("!");
+  if (bang >= 0) { epoch = parseInt(v.slice(0, bang)) || 0; v = v.slice(bang + 1); }
+  const [main, local = ""] = v.split("+");
+  const toParts = (s) => s.split(/[._-]/).filter(Boolean).flatMap((c) => {
+    const runs = c.match(/\d+|[a-z]+|[^a-z\d]+/g) || [];
+    const parts = runs.map((r) => (/^\d+$/.test(r) ? Number(r) : r));
+    if (typeof parts[0] === "string") parts.unshift(0);
+    return [parts];
+  });
+  return { epoch, main: toParts(main), local: toParts(local) };
+}
+function cmpAtom(a, b) {
+  const na = typeof a === "number", nb = typeof b === "number";
+  if (na && nb) return a - b;
+  const rank = (x) => (x === "*" || x === "dev" ? -2 : x === "post" ? 2 : typeof x === "number" ? 1 : 0);
+  const ra = rank(a), rb = rank(b);
+  if (ra !== rb) return ra - rb;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+function cmpParts(A, B) {
+  const n = Math.max(A.length, B.length);
+  for (let i = 0; i < n; i++) {
+    const a = A[i] || [0], b = B[i] || [0];
+    const m = Math.max(a.length, b.length);
+    for (let j = 0; j < m; j++) {
+      const c = cmpAtom(a[j] ?? 0, b[j] ?? 0);
+      if (c) return c;
+    }
+  }
+  return 0;
+}
+function cmpVer(x, y) {
+  const a = parseVer(x), b = parseVer(y);
+  return (a.epoch - b.epoch) || cmpParts(a.main, b.main) || cmpParts(a.local, b.local);
+}
+const sameVer = (a, b) => a != null && b != null && cmpVer(a, b) === 0;
+const isPre = (v) => /\d(a|alpha|b|beta|c|rc|pre)\d+$|dev\d*$/i.test(String(v).replace(/[._-]/g, ""));
+
+/* ------------------------------------------------------------------ *
+ * pixi.lock lesen
+ * ------------------------------------------------------------------ */
+const KNOWN_UPSTREAM = {
+  "conda-forge": "https://conda.anaconda.org/conda-forge",
+  "bioconda": "https://conda.anaconda.org/bioconda",
+  "pytorch": "https://conda.anaconda.org/pytorch",
+  "nvidia": "https://conda.anaconda.org/nvidia",
+  "robostack": "https://conda.anaconda.org/robostack",
+  "robostack-staging": "https://conda.anaconda.org/robostack-staging",
+  "main": "https://repo.anaconda.com/pkgs/main",
+  "free": "https://repo.anaconda.com/pkgs/free",
+  "r": "https://repo.anaconda.com/pkgs/r",
+};
+const DEFAULT_UPSTREAM = KNOWN_UPSTREAM["conda-forge"];
+
+let LOCK = null;          // geparste Lockdatei
+let DEPS = [];            // aktuelle Analyse
+const channelMap = {};    // lockChannel -> upstream (vom Nutzer editierbar)
+
+function entryUrl(e) {
+  if (e.conda) return ["conda", e.conda];
+  if (e.pypi) return ["pypi", e.pypi];
+  if (e.url) return [e.kind || "conda", e.url];
+  return [null, null];
+}
+
+function splitConda(url) {
+  const u = new URL(url);
+  const parts = u.pathname.replace(/\/+$/, "").split("/");
+  const fname = parts.pop();
+  const subdir = parts.pop();
+  const channel = u.origin + parts.join("/");
+  const stem = fname.replace(/(\.tar\.bz2|\.conda)$/, "");
+  const m = stem.match(/^(.*)-([^-]+)-([^-]+)$/);
+  return { channel, subdir, name: m ? m[1] : stem, version: m ? m[2] : "" };
+}
+
+function normalizeChannel(ch) {
+  const u = new URL(ch);
+  if (["prefix.dev", "repo.prefix.dev", "fast.prefix.dev"].includes(u.host)) return "https://conda.anaconda.org" + u.pathname.replace(/\/+$/, "");
+  return ch.replace(/\/+$/, "");
+}
+
+function guessUpstream(ch) {
+  const u = new URL(ch);
+  if (["conda.anaconda.org", "repo.anaconda.com"].includes(u.host)) return ch;
+  const segs = u.pathname.toLowerCase().split("/").filter(Boolean).reverse();
+  const names = Object.keys(KNOWN_UPSTREAM).sort((a, b) => b.length - a.length);
+  for (const seg of segs) for (const n of names) {
+    if (seg === n || seg.startsWith(n + "-") || seg.startsWith(n + "_") || seg.endsWith("-" + n) || seg.endsWith("_" + n)) return KNOWN_UPSTREAM[n];
+  }
+  return DEFAULT_UPSTREAM;
+}
+
+function resolveUpstreamInput(val, lockCh) {
+  val = (val || "").trim();
+  if (!val) return lockCh;
+  if (KNOWN_UPSTREAM[val]) return KNOWN_UPSTREAM[val];
+  if (/^https?:\/\//.test(val)) return val.replace(/\/+$/, "");
+  return "https://conda.anaconda.org/" + val;
+}
+
+function loadLockText(text, name) {
+  let lock;
+  try {
+    // FAILSAFE: alle Skalare als Strings → Versionen wie "1.10" bleiben korrekt
+    lock = yaml.load(text, { schema: yaml.FAILSAFE_SCHEMA });
+  } catch (e) { return status("Konnte die Datei nicht als YAML lesen: " + e.message, true); }
+  if (!lock || !lock.environments || !lock.packages) return status("Das sieht nicht nach einer pixi.lock aus (environments/packages fehlen).", true);
+  LOCK = lock;
+  $("filename").textContent = `${name} · Lock-Format v${lock.version ?? "?"} · ${lock.packages.length} Paket-Einträge`;
+  const envSel = $("env");
+  envSel.innerHTML = Object.keys(lock.environments).map((e) => `<option>${esc(e)}</option>`).join("");
+  envSel.disabled = false;
+  if (lock.environments.default) envSel.value = "default";
+  fillPlatforms();
+  $("run").disabled = false;
+  status("Bereit. Environment und Plattform wählen, dann „Analysieren“.");
+}
+
+function fillPlatforms() {
+  const env = LOCK.environments[$("env").value] || {};
+  const plats = Object.keys(env.packages || {});
+  const sel = $("plat");
+  sel.innerHTML = plats.map((p) => `<option>${esc(p)}</option>`).join("");
+  sel.disabled = !plats.length;
+  const ua = navigator.userAgent;
+  const pref = /Mac/.test(ua) ? ["osx-arm64", "osx-64"] : /Win/.test(ua) ? ["win-64"] : ["linux-64"];
+  const hit = pref.find((p) => plats.includes(p));
+  if (hit) sel.value = hit;
+  buildMapTable();
+}
+
+function collectDeps() {
+  const envName = $("env").value, plat = $("plat").value;
+  const env = LOCK.environments[envName];
+  const refs = (env.packages || {})[plat] || [];
+  const wanted = new Set(refs.map((r) => entryUrl(r)[1]));
+  const chans = env.channels || [];
+  let defaultChannel = null;
+  if (chans.length) {
+    const c0 = typeof chans[0] === "object" ? chans[0].url : String(chans[0]);
+    defaultChannel = /^https?:/.test(c0) ? c0 : "https://conda.anaconda.org/" + c0;
+  }
+  const deps = [], seen = new Set();
+  for (const e of LOCK.packages) {
+    const [kind, url] = entryUrl(e);
+    if (!wanted.has(url) || seen.has(url)) continue;
+    seen.add(url);
+    if (kind === "conda") {
+      let full = url;
+      if (!/^https?:\/\//.test(url)) {
+        if (/\.(conda|tar\.bz2)$/.test(url) && defaultChannel) {
+          const rel = url.includes("/") ? url : `${e.subdir || plat}/${url}`;
+          full = defaultChannel.replace(/\/+$/, "") + "/" + rel.replace(/^\.?\//, "");
+        } else {
+          deps.push(mkDep({ name: e.name || url, version: e.version || "?", kind, url, note: "lokales/Source-Paket" }));
+          continue;
+        }
+      }
+      const s = splitConda(full);
+      deps.push(mkDep({
+        name: e.name || s.name, version: String(e.version || s.version), kind, url,
+        channel: normalizeChannel(s.channel), subdir: e.subdir || s.subdir,
+        lockedDate: e.timestamp ? tsToMs(e.timestamp) : null,
+      }));
+    } else if (kind === "pypi") {
+      let name = e.name;
+      if (!name) { const f = url.split("/").pop(); name = f.split("-")[0]; }
+      deps.push(mkDep({ name, version: String(e.version || "?"), kind, url }));
+    }
+  }
+  return deps;
+}
+
+function mkDep(o) {
+  return Object.assign({ channel: null, subdir: null, upstream: null, lockedDate: null, latestVersion: null, latestDate: null, note: "" }, o);
+}
+function tsToMs(t) { let x = Number(t); if (!x) return null; if (x < 1e11) x *= 1000; return x; }
+
+function buildMapTable() {
+  if (!LOCK) return;
+  const deps = collectDeps();
+  const chans = [...new Set(deps.filter((d) => d.channel).map((d) => d.channel))].sort();
+  for (const c of chans) if (!(c in channelMap)) channelMap[c] = guessUpstream(c);
+  const box = $("mapbox");
+  box.classList.toggle("hidden", !chans.length);
+  const mirrors = chans.filter((c) => channelMap[c] !== c).length;
+  $("mapcount").textContent = chans.length ? `· ${chans.length} Channel${chans.length > 1 ? "s" : ""}${mirrors ? `, ${mirrors} umgeleitet` : ""}` : "";
+  $("maptable").innerHTML = chans.map((c, i) =>
+    `<tr><td>${esc(c)}</td><td style="width:45%"><input type="text" data-ch="${esc(c)}" value="${esc(channelMap[c])}" aria-label="Original für ${esc(c)}"></td></tr>`).join("");
+  $("maptable").querySelectorAll("input").forEach((inp) => inp.addEventListener("change", () => {
+    channelMap[inp.dataset.ch] = resolveUpstreamInput(inp.value, inp.dataset.ch);
+    inp.value = channelMap[inp.dataset.ch];
+  }));
+  if (mirrors) box.open = true;
+}
+
+/* ------------------------------------------------------------------ *
+ * Netzwerk
+ * ------------------------------------------------------------------ */
+const memo = new Map();
+function once(key, fn) { if (!memo.has(key)) memo.set(key, fn().catch((e) => { memo.delete(key); throw e; })); return memo.get(key); }
+
+async function pool(items, n, fn) {
+  let i = 0;
+  const workers = Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (i < items.length) { const k = i++; await fn(items[k], k); }
+  });
+  await Promise.all(workers);
+}
+
+async function fetchBin(url) {
+  const r = await fetch(url);
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`${r.status} ${url}`);
+  return new Uint8Array(await r.arrayBuffer());
+}
+const unzst = (buf) => msgpackDecode(zstdDecompress(buf));
+const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+
+function shardIndex(channel, subdir) {
+  return once(`idx|${channel}|${subdir}`, async () => {
+    const url = `${channel}/${subdir}/repodata_shards.msgpack.zst`;
+    const buf = await fetchBin(url);
+    if (!buf) return null;
+    const data = unzst(buf);
+    const base = new URL(data.info?.shards_base_url || "./", url).href;
+    return { base, shards: data.shards };
+  });
+}
+
+function currentRepodata(channel, subdir) {
+  return once(`cur|${channel}|${subdir}`, async () => {
+    const r = await fetch(`${channel}/${subdir}/current_repodata.json`);
+    if (!r.ok) return null;
+    const data = await r.json();
+    const best = {};
+    for (const sec of ["packages", "packages.conda"]) for (const rec of Object.values(data[sec] || {})) {
+      const cur = best[rec.name];
+      const t = tsToMs(rec.timestamp);
+      if (!cur || cmpVer(rec.version, cur.v) > 0) best[rec.name] = { v: rec.version, t };
+      else if (sameVer(rec.version, cur.v) && t && (!cur.t || t < cur.t)) cur.t = t;
+    }
+    return best;
+  });
+}
+
+/** Alle Versionen eines conda-Pakets → {version: frühester Zeitstempel} */
+async function condaHistory(channel, subdirs, name) {
+  const dates = {};
+  let latestOnly = null, found = false;
+  for (const sd of subdirs) {
+    let idx = null;
+    try { idx = await shardIndex(channel, sd); } catch (e) { console.warn(e); }
+    if (idx) {
+      const h = idx.shards[name];
+      if (!h) continue;
+      const buf = await once(`shard|${idx.base}${hex(h)}`, () => fetchBin(`${idx.base}${hex(h)}.msgpack.zst`));
+      if (!buf) continue;
+      const shard = unzst(buf);
+      found = true;
+      for (const sec of ["packages", "packages.conda"]) for (const rec of Object.values(shard[sec] || {})) {
+        const t = tsToMs(rec.timestamp);
+        if (!t) { dates[rec.version] ??= null; continue; }
+        if (!dates[rec.version] || t < dates[rec.version]) dates[rec.version] = t;
+      }
+    } else {
+      const cur = await currentRepodata(channel, sd);   // Fallback ohne Shards (groß!)
+      if (cur && cur[name]) {
+        found = true;
+        if (!latestOnly || cmpVer(cur[name].v, latestOnly.v) > 0) latestOnly = cur[name];
+      }
+    }
+  }
+  return found ? { dates, latestOnly } : null;
+}
+
+async function pypiInfo(name) {
+  const r = await fetch(`https://pypi.org/pypi/${encodeURIComponent(name)}/json`);
+  if (!r.ok) return null;
+  return r.json();
+}
+const firstUpload = (files) => {
+  const ts = (files || []).map((f) => Date.parse(f.upload_time_iso_8601 || f.upload_time + "Z")).filter(Number.isFinite);
+  return ts.length ? Math.min(...ts) : null;
+};
+
+/* ------------------------------------------------------------------ *
+ * Analyse
+ * ------------------------------------------------------------------ */
+async function analyse() {
+  const deps = collectDeps();
+  if (!deps.length) return status("Keine Pakete für diese Auswahl gefunden.", true);
+  $("run").disabled = true;
+  let done = 0;
+  const tick = () => status(`Schlage nach … ${done}/${deps.length} Pakete`);
+  tick();
+
+  for (const d of deps) if (d.channel) d.upstream = channelMap[d.channel] || guessUpstream(d.channel);
+
+  await pool(deps, 12, async (d) => {
+    try {
+      if (d.kind === "conda" && d.upstream) {
+        const subdirs = [...new Set([d.subdir, "noarch"].filter(Boolean))];
+        let hist = await condaHistory(d.upstream, subdirs, d.name);
+        if (!hist && d.upstream !== d.channel) {
+          hist = await condaHistory(d.channel, subdirs, d.name);    // nicht im Original → Mirror
+          if (hist) d.note = "nur im Mirror gefunden";
+        }
+        if (hist) {
+          const vers = Object.keys(hist.dates);
+          if (vers.length) {
+            const stable = vers.filter((v) => !isPre(v));
+            const pickFrom = stable.length ? stable : vers;
+            d.latestVersion = pickFrom.reduce((a, b) => (cmpVer(a, b) >= 0 ? a : b));
+            d.latestDate = hist.dates[d.latestVersion];
+            if (!d.lockedDate) {
+              const k = vers.find((v) => sameVer(v, d.version));
+              if (k) d.lockedDate = hist.dates[k];
+            }
+          } else if (hist.latestOnly) {
+            d.latestVersion = hist.latestOnly.v; d.latestDate = hist.latestOnly.t;
+          }
+        } else d.note ||= "im Channel nicht gefunden";
+      } else if (d.kind === "pypi") {
+        const info = await pypiInfo(d.name);
+        if (info) {
+          const rel = info.releases || {};
+          d.latestVersion = info.info.version;
+          d.latestDate = firstUpload(rel[d.latestVersion]);
+          const k = Object.keys(rel).find((v) => sameVer(v, d.version));
+          if (k) d.lockedDate = firstUpload(rel[k]);
+          if (!/files\.pythonhosted\.org|pypi\.org/.test(d.url)) d.note = "Mirror/lokal – per Name auf PyPI nachgeschlagen";
+        } else d.note ||= "auf PyPI nicht gefunden";
+      }
+    } catch (e) {
+      console.warn(d.name, e);
+      d.note = "Fehler: " + e.message;
+    }
+    if (d.latestVersion && sameVer(d.latestVersion, d.version)) {
+      if (!d.lockedDate) d.lockedDate = d.latestDate;
+      d.latestDate = d.lockedDate;
+    }
+    done++; if (done % 5 === 0 || done === deps.length) tick();
+  }).catch((e) => status("Fehler: " + e.message, true));
+
+  DEPS = deps;
+  $("run").disabled = false;
+  const found = deps.filter((d) => d.latestVersion).length;
+  const errs = deps.filter((d) => /^Fehler/.test(d.note)).length;
+  status(`Fertig: ${deps.length} Pakete, neueste Version für ${found} gefunden${errs ? `, ${errs} Fehler (siehe Tabelle)` : ""}.`, errs > deps.length / 2);
+  $("results").classList.remove("hidden");
+  render();
+}
+
+/* ------------------------------------------------------------------ *
+ * Darstellung
+ * ------------------------------------------------------------------ */
+const isOutdated = (d) => d.latestVersion != null && !sameVer(d.latestVersion, d.version);
+const ageDays = (d) => (d.lockedDate ? (NOW - d.lockedDate) / DAY : null);
+const lagDays = (d) => (d.lockedDate && d.latestDate && isOutdated(d) ? Math.max(0, (d.latestDate - d.lockedDate) / DAY) : 0);
+function fmtAge(days) {
+  if (days == null) return "?";
+  if (days >= 365) return (days / 365.25).toFixed(1).replace(".", ",") + " J.";
+  if (days >= 60) return Math.round(days / 30.44) + " Mon.";
+  return Math.round(days) + " T.";
+}
+const fmtDate = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : "–");
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
+function status(msg, err = false) { const s = $("status"); s.textContent = msg; s.classList.toggle("err", !!err); }
+
+function visibleRows() {
+  const q = $("q").value.trim().toLowerCase(), kind = $("kind").value, only = $("onlyOld").checked, sort = $("sort").value;
+  let rows = DEPS.filter((d) => d.lockedDate);
+  if (q) rows = rows.filter((d) => d.name.toLowerCase().includes(q));
+  if (kind) rows = rows.filter((d) => d.kind === kind);
+  if (only) rows = rows.filter(isOutdated);
+  const by = {
+    date: (a, b) => a.lockedDate - b.lockedDate,
+    lag: (a, b) => lagDays(b) - lagDays(a) || a.lockedDate - b.lockedDate,
+    name: (a, b) => a.name.localeCompare(b.name),
+  }[sort];
+  return rows.sort(by);
+}
+
+function renderTiles() {
+  const dated = DEPS.filter((d) => d.lockedDate);
+  const ages = dated.map(ageDays).sort((a, b) => a - b);
+  const median = ages.length ? ages[Math.floor(ages.length / 2)] : null;
+  const outdated = DEPS.filter(isOutdated).length;
+  const known = DEPS.filter((d) => d.latestVersion).length;
+  const oldest = dated.slice().sort((a, b) => a.lockedDate - b.lockedDate)[0];
+  const lags = dated.filter(isOutdated).map(lagDays).sort((a, b) => a - b);
+  const medLag = lags.length ? lags[Math.floor(lags.length / 2)] : 0;
+  const tiles = [
+    [DEPS.length, `Pakete (${DEPS.filter((d) => d.kind === "conda").length} conda · ${DEPS.filter((d) => d.kind === "pypi").length} PyPI)`],
+    [`${outdated}<span style="font-size:15px;color:var(--text-secondary)"> / ${known}</span>`, "nicht auf neuester Version"],
+    [fmtAge(median), "Median-Alter der gelockten Versionen"],
+    [fmtAge(medLag), "Median-Rückstand zur neuesten (veraltete)"],
+    [oldest ? fmtAge(ageDays(oldest)) : "–", oldest ? `ältestes: ${esc(oldest.name)} ${esc(oldest.version)}` : "ältestes Paket"],
+  ];
+  $("tiles").innerHTML = tiles.map(([v, k]) => `<div class="tile"><div class="v">${v}</div><div class="k">${k}</div></div>`).join("");
+}
+
+function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+
+function renderChart() {
+  const rows = visibleRows();
+  const svg = $("chart");
+  const C = Object.fromEntries(["--text-primary", "--text-secondary", "--grid", "--connector", "--locked", "--latest", "--current", "--unknown", "--surface-1", "--row-hover"].map((n) => [n, cssVar(n)]));
+  const wrapW = $("chartwrap").clientWidth || 900;
+  const W = Math.max(760, wrapW);
+  const leftW = 210, rightW = 250, top = 30, rowH = 22, bottom = 26;
+  const plotW = W - leftW - rightW - 16;
+  const H = top + Math.max(1, rows.length) * rowH + bottom;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("width", W); svg.setAttribute("height", H);
+
+  if (!rows.length) { svg.innerHTML = `<text x="${W / 2}" y="${top + 10}" text-anchor="middle" fill="${C["--text-secondary"]}" font-size="13">Keine Pakete für diesen Filter.</text>`; return; }
+
+  const minT = Math.min(...rows.map((d) => d.lockedDate));
+  const t0 = new Date(new Date(minT).getUTCFullYear(), 0, 1).getTime();
+  const t1 = NOW + 60 * DAY;
+  const x = (t) => leftW + ((t - t0) / (t1 - t0)) * plotW;
+  const y = (i) => top + i * rowH + rowH / 2;
+
+  const out = [];
+  out.push(`<rect x="0" y="0" width="${W}" height="${H}" fill="${C["--surface-1"]}"/>`);
+  // Jahresraster
+  const y0 = new Date(t0).getFullYear(), y1 = new Date(NOW).getFullYear() + 1;
+  const step = y1 - y0 > 14 ? 2 : 1;
+  for (let yr = y0; yr <= y1; yr += step) {
+    const t = new Date(yr, 0, 1).getTime();
+    if (t > t1) break;
+    const X = x(t).toFixed(1);
+    out.push(`<line x1="${X}" x2="${X}" y1="${top - 6}" y2="${H - bottom + 4}" stroke="${C["--grid"]}" stroke-width="1"/>`);
+    out.push(`<text x="${X}" y="${top - 12}" text-anchor="middle" font-size="11" fill="${C["--text-secondary"]}">${yr}</text>`);
+  }
+  const XN = x(NOW).toFixed(1);
+  out.push(`<line x1="${XN}" x2="${XN}" y1="${top - 6}" y2="${H - bottom + 4}" stroke="${C["--text-secondary"]}" stroke-dasharray="3 3"/>`);
+  out.push(`<text x="${XN}" y="${H - 8}" text-anchor="middle" font-size="11" fill="${C["--text-secondary"]}">heute</text>`);
+
+  rows.forEach((d, i) => {
+    const Y = y(i), xl = x(d.lockedDate);
+    const old = isOutdated(d);
+    out.push(`<g class="r" data-i="${i}">`);
+    out.push(`<rect class="hit" x="0" y="${Y - rowH / 2}" width="${W}" height="${rowH}" fill="transparent"/>`);
+    const nm = d.name.length > 26 ? d.name.slice(0, 25) + "…" : d.name;
+    out.push(`<text x="${leftW - 14}" y="${Y + 4}" text-anchor="end" font-size="12" fill="${C["--text-primary"]}"${d.kind === "pypi" ? ' font-style="italic"' : ""}>${esc(nm)} <tspan fill="${C["--text-secondary"]}">${esc(d.version.length > 14 ? d.version.slice(0, 13) + "…" : d.version)}</tspan></text>`);
+    if (old && d.latestDate) {
+      const xr = x(d.latestDate);
+      out.push(`<line x1="${xl}" x2="${xr}" y1="${Y}" y2="${Y}" stroke="${C["--connector"]}" stroke-width="2" stroke-linecap="round"/>`);
+      out.push(`<circle cx="${xr}" cy="${Y}" r="5" fill="${C["--latest"]}" stroke="${C["--surface-1"]}" stroke-width="2"/>`);
+    }
+    const col = old ? C["--locked"] : d.latestVersion ? C["--current"] : C["--unknown"];
+    out.push(`<circle cx="${xl}" cy="${Y}" r="5" fill="${col}" stroke="${C["--surface-1"]}" stroke-width="2"/>`);
+    let lab = `${fmtAge(ageDays(d))} alt`;
+    let lab2 = "";
+    if (old) lab2 = `→ ${d.latestVersion.length > 14 ? d.latestVersion.slice(0, 13) + "…" : d.latestVersion}${d.latestDate ? `  (${fmtAge(lagDays(d))} neuer)` : ""}`;
+    else if (d.latestVersion) lab2 = "✓ aktuell";
+    else lab2 = "neueste ?";
+    out.push(`<text x="${W - rightW}" y="${Y + 4}" font-size="11.5" fill="${C["--text-secondary"]}"><tspan font-variant-numeric="tabular-nums">${esc(lab)}</tspan><tspan x="${W - rightW + 70}">${esc(lab2)}</tspan></text>`);
+    out.push(`</g>`);
+  });
+  svg.innerHTML = out.join("");
+
+  // Hover
+  const tip = $("tip");
+  svg.querySelectorAll("g.r").forEach((g) => {
+    const d = rows[+g.dataset.i];
+    const hit = g.querySelector(".hit");
+    g.addEventListener("mouseenter", () => { hit.setAttribute("fill", C["--row-hover"]); });
+    g.addEventListener("mouseleave", () => { hit.setAttribute("fill", "transparent"); tip.style.display = "none"; });
+    g.addEventListener("mousemove", (ev) => {
+      tip.innerHTML = tipHtml(d);
+      tip.style.display = "block";
+      const pad = 14, r = tip.getBoundingClientRect();
+      let L = ev.clientX + pad, T = ev.clientY + pad;
+      if (L + r.width > innerWidth - 8) L = ev.clientX - r.width - pad;
+      if (T + r.height > innerHeight - 8) T = ev.clientY - r.height - pad;
+      tip.style.left = L + "px"; tip.style.top = T + "px";
+    });
+  });
+
+  const nodate = DEPS.filter((d) => !d.lockedDate);
+  $("nodate").textContent = nodate.length ? `Ohne Release-Datum (nicht im Plot): ${nodate.map((d) => `${d.name}${d.note ? ` (${d.note})` : ""}`).join(", ")}` : "";
+}
+
+function tipHtml(d) {
+  const old = isOutdated(d);
+  return `<b>${esc(d.name)}</b> <span class="muted">${d.kind === "pypi" ? "PyPI" : "conda"}</span>
+  <table>
+    <tr><td class="muted">gelockt</td><td>${esc(d.version)}</td><td class="muted">${fmtDate(d.lockedDate)}</td></tr>
+    <tr><td class="muted">neueste</td><td>${esc(d.latestVersion ?? "?")}</td><td class="muted">${fmtDate(d.latestDate)}</td></tr>
+    <tr><td class="muted">Alter</td><td colspan="2">${fmtAge(ageDays(d))}</td></tr>
+    ${old ? `<tr><td class="muted">Rückstand</td><td colspan="2">${fmtAge(lagDays(d))}</td></tr>` : ""}
+  </table>
+  ${d.upstream && d.upstream !== d.channel ? `<div class="muted" style="margin-top:4px">verglichen mit ${esc(d.upstream)}</div>` : ""}
+  ${d.note ? `<div class="muted" style="margin-top:4px">${esc(d.note)}</div>` : ""}`;
+}
+
+const COLS = [
+  ["Paket", (d) => d.name], ["Typ", (d) => d.kind], ["gelockt", (d) => d.version], ["vom", (d) => fmtDate(d.lockedDate)],
+  ["Alter (Tage)", (d) => (ageDays(d) == null ? "" : Math.round(ageDays(d))), true],
+  ["neueste", (d) => d.latestVersion ?? ""], ["vom ", (d) => fmtDate(d.latestDate)],
+  ["Rückstand (Tage)", (d) => (isOutdated(d) && d.latestDate && d.lockedDate ? Math.round(lagDays(d)) : ""), true],
+  ["aktuell", (d) => (d.latestVersion ? (isOutdated(d) ? "nein" : "ja") : "?")],
+  ["Hinweis", (d) => d.note],
+];
+let tableSort = { col: 4, dir: -1 };
+function renderTable() {
+  const rows = DEPS.slice().sort((a, b) => {
+    const f = COLS[tableSort.col][1];
+    const va = f(a), vb = f(b);
+    const c = typeof va === "number" && typeof vb === "number" ? va - vb : String(va).localeCompare(String(vb), undefined, { numeric: true });
+    return c * tableSort.dir;
+  });
+  $("table").innerHTML = `<thead><tr>${COLS.map(([h], i) => `<th data-c="${i}">${esc(h.trim())}${tableSort.col === i ? (tableSort.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead>
+  <tbody>${rows.map((d) => `<tr>${COLS.map(([, f, num]) => `<td${num ? ' class="num"' : ""}>${esc(f(d))}</td>`).join("")}</tr>`).join("")}</tbody>`;
+  $("table").querySelectorAll("th").forEach((th) => th.addEventListener("click", () => {
+    const c = +th.dataset.c;
+    tableSort = { col: c, dir: tableSort.col === c ? -tableSort.dir : 1 };
+    renderTable();
+  }));
+}
+
+function render() { if (!DEPS.length) return; renderTiles(); renderChart(); renderTable(); }
+
+/* ------------------------------------------------------------------ *
+ * Export
+ * ------------------------------------------------------------------ */
+function download(name, blob) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function svgString() {
+  const s = $("chart").cloneNode(true);
+  s.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  s.querySelectorAll("text").forEach((t) => t.setAttribute("font-family", "system-ui, -apple-system, Segoe UI, Roboto, sans-serif"));
+  return new XMLSerializer().serializeToString(s);
+}
+$("dlsvg").onclick = () => download("pixi-dust.svg", new Blob([svgString()], { type: "image/svg+xml" }));
+$("dlpng").onclick = () => {
+  const svg = $("chart"), w = +svg.getAttribute("width"), h = +svg.getAttribute("height");
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement("canvas"); c.width = w * 2; c.height = h * 2;
+    const ctx = c.getContext("2d"); ctx.scale(2, 2); ctx.drawImage(img, 0, 0);
+    c.toBlob((b) => download("pixi-dust.png", b));
+  };
+  img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgString());
+};
+$("dlcsv").onclick = () => {
+  const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const lines = [COLS.map(([h]) => q(h.trim())).join(",")].concat(DEPS.map((d) => COLS.map(([, f]) => q(f(d))).join(",")));
+  download("pixi-dust.csv", new Blob([lines.join("\n")], { type: "text/csv" }));
+};
+
+/* ------------------------------------------------------------------ *
+ * Eingabe
+ * ------------------------------------------------------------------ */
+function readFile(f) { f.text().then((t) => loadLockText(t, f.name)); }
+const drop = $("drop");
+drop.onclick = () => $("file").click();
+drop.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } };
+$("file").onchange = (e) => e.target.files[0] && readFile(e.target.files[0]);
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) readFile(f); };
+document.addEventListener("paste", (e) => {
+  const t = e.clipboardData?.getData("text");
+  if (t && /environments:/.test(t) && /packages:/.test(t) && !/input|textarea/i.test(document.activeElement?.tagName)) loadLockText(t, "eingefügter Text");
+});
+$("env").onchange = fillPlatforms;
+$("plat").onchange = buildMapTable;
+$("run").onclick = analyse;
+["q", "kind", "sort", "onlyOld"].forEach((id) => $(id).addEventListener("input", renderChart));
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderChart);
+let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(renderChart, 150); });
+
+const DEMO = `version: 6
+environments:
+  default:
+    channels:
+    - url: https://conda.anaconda.org/conda-forge/
+    packages:
+      linux-64:
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/numpy-1.21.6-py39h18676bf_0.tar.bz2
+      - conda: https://conda.anaconda.org/conda-forge/noarch/requests-2.25.1-pyhd3deb0d_0.tar.bz2
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/openssl-1.1.1w-hd590300_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/python-3.9.18-h0755675_1_cpython.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/_libgcc_mutex-0.1-conda_forge.tar.bz2
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/pandas-1.3.5-py39hde0f152_0.tar.bz2
+      - conda: https://conda.anaconda.org/conda-forge/noarch/tzdata-2024a-h0c530f3_0.conda
+      - pypi: https://files.pythonhosted.org/packages/flask-2.0.1-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/attrs-23.2.0-py3-none-any.whl
+packages:
+- conda: https://conda.anaconda.org/conda-forge/linux-64/_libgcc_mutex-0.1-conda_forge.tar.bz2
+  timestamp: 1578324546067
+- conda: https://conda.anaconda.org/conda-forge/linux-64/numpy-1.21.6-py39h18676bf_0.tar.bz2
+- conda: https://conda.anaconda.org/conda-forge/noarch/requests-2.25.1-pyhd3deb0d_0.tar.bz2
+- conda: https://conda.anaconda.org/conda-forge/linux-64/openssl-1.1.1w-hd590300_0.conda
+- conda: https://conda.anaconda.org/conda-forge/linux-64/python-3.9.18-h0755675_1_cpython.conda
+- conda: https://conda.anaconda.org/conda-forge/linux-64/pandas-1.3.5-py39hde0f152_0.tar.bz2
+- conda: https://conda.anaconda.org/conda-forge/noarch/tzdata-2024a-h0c530f3_0.conda
+- pypi: https://files.pythonhosted.org/packages/flask-2.0.1-py3-none-any.whl
+  name: flask
+  version: 2.0.1
+- pypi: https://files.pythonhosted.org/packages/attrs-23.2.0-py3-none-any.whl
+  name: attrs
+  version: 23.2.0
+`;
+$("demo").onclick = () => { loadLockText(DEMO, "Demo-Lockdatei"); analyse(); };
+</script>
+</body>
+</html>
