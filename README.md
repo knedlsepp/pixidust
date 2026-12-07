@@ -28,16 +28,3 @@ Your files never leave the browser. Only package names are sent to conda-forge a
 - **Mirrors:** if the lock file points to a mirror, the latest version is still looked up in the original channel, guessed from the mirror URL (e.g. `…/conda-forge-remote` → conda-forge). Adjust it under **Channel mapping**; leave it empty to compare against the mirror.
 
 `index.html` is self-contained with no build step. Embedded libraries: [js-yaml](https://github.com/nodeca/js-yaml) 4.1.0 (MIT), [fzstd](https://github.com/101arrowz/fzstd) 0.1.1 (MIT), [@msgpack/msgpack](https://github.com/msgpack/msgpack-javascript) 3.1.3 (ISC).
-
-## Command line
-
-`pixi_dust.py` does the same from the command line, with a matplotlib plot:
-
-```bash
-pip install pyyaml requests matplotlib packaging
-python pixi_dust.py pixi.lock -o age.png --csv age.csv
-python pixi_dust.py pixi.lock --map https://mirror.example.com/conda/cf=conda-forge --only-outdated
-python pixi_dust.py pixi.lock --manifest pixi.toml --direct-only
-```
-
-If a `pixi.toml` (or a `pyproject.toml` with `[tool.pixi]`) sits next to the lock file, the script picks it up automatically and marks direct dependencies in bold, with `*` in the console and a `direct` column in the CSV. Use `--no-manifest` to turn that off. On Python < 3.11 it also needs `tomli`.
