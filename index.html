@@ -117,9 +117,11 @@
   <section class="card">
     <div id="drop" tabindex="0" role="button" aria-label="Choose pixi.lock">
       <strong>Drop pixi.lock here</strong> or click to choose a file
+      <div class="hint">Add your <code>pixi.toml</code> (or <code>pyproject.toml</code>) too, to tell direct from transitive dependencies.</div>
       <div class="hint" id="filename"></div>
+      <div class="hint" id="manifestname"></div>
     </div>
-    <input type="file" id="file" accept=".lock,.yaml,.yml,text/*" class="hidden">
+    <input type="file" id="file" accept=".lock,.yaml,.yml,.toml,text/*" multiple class="hidden">
     <div class="row" style="margin-top:12px">
       <label>Environment <select id="env" disabled></select></label>
       <label>Platform <select id="plat" disabled></select></label>
@@ -142,6 +144,7 @@
       <div class="row">
         <input type="search" id="q" placeholder="Search packages …" style="min-width:180px">
         <label>Type <select id="kind"><option value="">all</option><option value="conda">conda</option><option value="pypi">PyPI</option></select></label>
+        <label class="needs-manifest hidden">Dependencies <select id="dir"><option value="">all</option><option value="direct">direct</option><option value="transitive">transitive</option></select></label>
         <label>Sort <select id="sort">
           <option value="date">oldest first</option>
           <option value="lag">largest lag</option>
@@ -159,6 +162,7 @@
         <span><i style="background:var(--current)"></i>locked = latest</span>
         <span><i style="background:var(--unknown)"></i>latest unknown</span>
         <span><em>italic</em> = PyPI</span>
+        <span class="needs-manifest hidden"><b>bold</b> = direct dependency</span>
       </div>
       <div id="chartwrap"><svg id="chart" role="img" aria-label="Dependency age"></svg></div>
       <p class="hint" id="nodate"></p>
@@ -395,9 +399,145 @@ function collectDeps() {
 }
 
 function mkDep(o) {
-  return Object.assign({ channel: null, subdir: null, upstream: null, lockedDate: null, latestVersion: null, latestDate: null, note: "" }, o);
+  return Object.assign({ channel: null, subdir: null, upstream: null, lockedDate: null, latestVersion: null, latestDate: null, note: "", direct: null }, o);
 }
 function tsToMs(t) { let x = Number(t); if (!x) return null; if (x < 1e11) x *= 1000; return x; }
+
+/* ------------------------------------------------------------------ *
+ * Reading pixi.toml / pyproject.toml (direct dependencies)
+ * ------------------------------------------------------------------ */
+let MANIFEST = null;      // { features: {name: Set}, envs: {name: {features, noDefault}} }
+
+const normName = (n) => String(n).trim().toLowerCase().replace(/[-_.]+/g, "-");
+
+// Splits TOML text into statements: "[header]" or "key = value" (multi-line values joined).
+function tomlStatements(text) {
+  const out = [];
+  let cur = "", depth = 0, q = null, i = 0;
+  const push = () => { const s = cur.trim(); if (s) out.push(s); cur = ""; };
+  while (i < text.length) {
+    const c = text[i];
+    if (q) {
+      if (text.startsWith(q, i) && q.length === 3) { cur += q; i += 3; q = null; continue; }
+      if (c === "\\" && q[0] === '"') { cur += c + (text[i + 1] ?? ""); i += 2; continue; }
+      if (q.length === 1 && c === q) q = null;
+      cur += c; i++; continue;
+    }
+    if (text.startsWith('"""', i) || text.startsWith("'''", i)) { q = text.slice(i, i + 3); cur += q; i += 3; continue; }
+    if (c === '"' || c === "'") { q = c; cur += c; i++; continue; }
+    if (c === "#") { while (i < text.length && text[i] !== "\n") i++; continue; }
+    if (c === "\n") { if (depth > 0) { cur += " "; i++; continue; } push(); i++; continue; }
+    if (c === "[" || c === "{") { if (!(depth === 0 && c === "[" && !cur.trim())) depth++; else { const end = text.indexOf("\n", i); cur += text.slice(i, end < 0 ? undefined : end); i = end < 0 ? text.length : end; continue; } }
+    if (c === "]" || c === "}") depth = Math.max(0, depth - 1);
+    cur += c; i++;
+  }
+  push();
+  return out;
+}
+
+// Splits s at `sep` where it is outside quotes and brackets.
+function splitTop(s, sep, max = Infinity) {
+  const parts = []; let cur = "", depth = 0, q = null;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) { if (c === "\\" && q === '"') { cur += c + s[++i]; continue; } if (c === q) q = null; cur += c; continue; }
+    if (c === '"' || c === "'") q = c;
+    else if (c === "[" || c === "{") depth++;
+    else if (c === "]" || c === "}") depth--;
+    else if (c === sep && depth === 0 && parts.length < max) { parts.push(cur); cur = ""; continue; }
+    cur += c;
+  }
+  parts.push(cur);
+  return parts;
+}
+const unquote = (k) => { k = k.trim(); return /^(["']).*\1$/.test(k) ? k.slice(1, -1) : k; };
+const keyPath = (k) => splitTop(k, ".").map(unquote);
+const strings = (v) => [...v.matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'/g)].map((m) => m[1] ?? m[2]);
+const inlineKeys = (v) => {
+  v = v.trim();
+  if (!v.startsWith("{")) return [];
+  return splitTop(v.slice(1, -1), ",").map((p) => splitTop(p, "=", 1)).filter((p) => p.length === 2).map((p) => keyPath(p[0])[0]);
+};
+const pep508Name = (s) => (String(s).match(/^\s*([A-Za-z0-9][A-Za-z0-9._-]*)/) || [])[1];
+const DEP_TABLES = new Set(["dependencies", "pypi-dependencies", "host-dependencies", "build-dependencies", "run-dependencies"]);
+
+/** Feature and dependency name for a key path inside a pixi manifest, or null. */
+function depFeature(p) {
+  let feature = "default";
+  if (p[0] === "feature" && p.length > 2) { feature = p[1]; p = p.slice(2); }
+  else if (p[0] === "package") p = p.slice(1);
+  if (p[0] === "target" && p.length > 2) p = p.slice(2);
+  return p.length === 1 && DEP_TABLES.has(p[0]) ? feature : null;
+}
+
+function parseManifest(text) {
+  const features = {}, envs = {};
+  const add = (f, names) => { const s = (features[f] ||= new Set()); for (const n of names) if (n) s.add(normName(n)); };
+  let header = [];
+  for (const st of tomlStatements(text)) {
+    const h = st.match(/^\[\[?([^\]]*)\]/);
+    if (h) { header = keyPath(h[1]); continue; }
+    const kv = splitTop(st, "=", 1);
+    if (kv.length < 2) continue;
+    const full = header.concat(keyPath(kv[0])), val = kv[1].trim();
+    // pyproject.toml: [project] dependencies, optional-dependencies, [dependency-groups]
+    if (full[0] === "project" && full[1] === "dependencies" && full.length === 2) { add("default", strings(val).map(pep508Name)); continue; }
+    if ((full[0] === "project" && full[1] === "optional-dependencies" && full.length === 3) || (full[0] === "dependency-groups" && full.length === 2)) {
+      add(full.at(-1), strings(val).map(pep508Name)); continue;
+    }
+    const p = full[0] === "tool" && full[1] === "pixi" ? full.slice(2) : full;
+    if (p[0] === "environments" && p.length >= 2) {
+      const e = (envs[p[1]] ||= { features: [], noDefault: false });
+      if (p.length === 2 && val.startsWith("[")) e.features = strings(val);
+      else if (p.length === 2 && val.startsWith("{")) {
+        for (const part of splitTop(val.slice(1, -1), ",")) {
+          const [k, v = ""] = splitTop(part, "=", 1);
+          if (unquote(k) === "features") e.features = strings(v);
+          if (unquote(k) === "no-default-feature") e.noDefault = v.trim() === "true";
+        }
+      } else if (p[2] === "features") e.features = strings(val);
+      else if (p[2] === "no-default-feature") e.noDefault = val === "true";
+      continue;
+    }
+    let f = depFeature(p.slice(0, -1));
+    if (f) { add(f, [p.at(-1)]); continue; }
+    f = depFeature(p);
+    if (f) add(f, inlineKeys(val));
+  }
+  return { features, envs };
+}
+
+/** Names declared directly for an environment (default feature + its features). */
+function directNames(envName) {
+  if (!MANIFEST) return null;
+  const { features, envs } = MANIFEST;
+  const e = envs[envName];
+  const use = e ? [...(e.noDefault ? [] : ["default"]), ...e.features]
+    : envName === "default" ? ["default"] : features[envName] ? ["default", envName] : Object.keys(features);
+  const s = new Set();
+  for (const f of use) for (const n of features[f] || []) s.add(n);
+  return s;
+}
+
+let ANALYSED_ENV = null;
+function markDirect(deps) {
+  const s = directNames(ANALYSED_ENV ?? $("env").value);
+  for (const d of deps) d.direct = s ? s.has(normName(d.name)) : null;
+}
+
+function loadManifestText(text, name) {
+  const m = parseManifest(text);
+  const n = Object.values(m.features).reduce((a, s) => a + s.size, 0);
+  if (!n) return status(`No dependencies found in ${name}. Expected a pixi.toml or a pyproject.toml.`, true);
+  MANIFEST = m;
+  const feats = Object.keys(m.features).filter((f) => f !== "default");
+  $("manifestname").textContent = `${name} · ${n} declared dependencies${feats.length ? ` · features: ${feats.join(", ")}` : ""}`;
+  document.querySelectorAll(".needs-manifest").forEach((el) => el.classList.remove("hidden"));
+  if (DEPS.length) { markDirect(DEPS); render(); }
+  status(LOCK ? "Manifest loaded. Direct dependencies are shown in bold." : "Manifest loaded. Now add the matching pixi.lock.");
+}
+const looksLikeLock = (t) => /^\s*environments:/m.test(t) && /^\s*packages:/m.test(t);
+const looksLikeManifest = (t) => /^\s*\[(workspace|project|dependencies|tool\.pixi|feature|pypi-dependencies)/m.test(t);
 
 function buildMapTable() {
   if (!LOCK) return;
@@ -513,6 +653,8 @@ const firstUpload = (files) => {
 async function analyse() {
   const deps = collectDeps();
   if (!deps.length) return status("No packages found for this selection.", true);
+  ANALYSED_ENV = $("env").value;
+  markDirect(deps);
   $("run").disabled = true;
   let done = 0;
   const tick = () => status(`Looking up … ${done}/${deps.length} packages`);
@@ -592,10 +734,11 @@ function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&am
 function status(msg, err = false) { const s = $("status"); s.textContent = msg; s.classList.toggle("err", !!err); }
 
 function visibleRows() {
-  const q = $("q").value.trim().toLowerCase(), kind = $("kind").value, only = $("onlyOld").checked, sort = $("sort").value;
+  const q = $("q").value.trim().toLowerCase(), kind = $("kind").value, dir = $("dir").value, only = $("onlyOld").checked, sort = $("sort").value;
   let rows = DEPS.filter((d) => d.lockedDate);
   if (q) rows = rows.filter((d) => d.name.toLowerCase().includes(q));
   if (kind) rows = rows.filter((d) => d.kind === kind);
+  if (dir) rows = rows.filter((d) => d.direct === (dir === "direct"));
   if (only) rows = rows.filter(isOutdated);
   const by = {
     date: (a, b) => a.lockedDate - b.lockedDate,
@@ -619,6 +762,8 @@ function renderTiles() {
     [`${outdated}<span style="font-size:15px;color:var(--text-secondary)"> / ${known}</span>`, "not on the latest version"],
     [fmtAge(median), "median age of locked versions"],
     [fmtAge(medLag), "median lag behind latest (outdated only)"],
+    ...(MANIFEST ? [[`${DEPS.filter((d) => d.direct).length}<span style="font-size:15px;color:var(--text-secondary)"> / ${DEPS.length}</span>`,
+      `direct dependencies, ${DEPS.filter((d) => d.direct && isOutdated(d)).length} of them outdated`]] : []),
     [oldest ? fmtAge(ageDays(oldest)) : "–", oldest ? `oldest: ${esc(oldest.name)} ${esc(oldest.version)}` : "oldest package"],
   ];
   $("tiles").innerHTML = tiles.map(([v, k]) => `<div class="tile"><div class="v">${v}</div><div class="k">${k}</div></div>`).join("");
@@ -668,7 +813,7 @@ function renderChart() {
     out.push(`<g class="r" data-i="${i}">`);
     out.push(`<rect class="hit" x="0" y="${Y - rowH / 2}" width="${W}" height="${rowH}" fill="transparent"/>`);
     const nm = d.name.length > 26 ? d.name.slice(0, 25) + "…" : d.name;
-    out.push(`<text x="${leftW - 14}" y="${Y + 4}" text-anchor="end" font-size="12" fill="${C["--text-primary"]}"${d.kind === "pypi" ? ' font-style="italic"' : ""}>${esc(nm)} <tspan fill="${C["--text-secondary"]}">${esc(d.version.length > 14 ? d.version.slice(0, 13) + "…" : d.version)}</tspan></text>`);
+    out.push(`<text x="${leftW - 14}" y="${Y + 4}" text-anchor="end" font-size="12" fill="${C["--text-primary"]}"${d.kind === "pypi" ? ' font-style="italic"' : ""}${d.direct ? ' font-weight="650"' : ""}>${esc(nm)} <tspan fill="${C["--text-secondary"]}">${esc(d.version.length > 14 ? d.version.slice(0, 13) + "…" : d.version)}</tspan></text>`);
     if (old && d.latestDate) {
       const xr = x(d.latestDate);
       out.push(`<line x1="${xl}" x2="${xr}" y1="${Y}" y2="${Y}" stroke="${C["--connector"]}" stroke-width="2" stroke-linecap="round"/>`);
@@ -710,7 +855,7 @@ function renderChart() {
 
 function tipHtml(d) {
   const old = isOutdated(d);
-  return `<b>${esc(d.name)}</b> <span class="muted">${d.kind === "pypi" ? "PyPI" : "conda"}</span>
+  return `<b>${esc(d.name)}</b> <span class="muted">${d.kind === "pypi" ? "PyPI" : "conda"}${d.direct == null ? "" : d.direct ? " · direct" : " · transitive"}</span>
   <table>
     <tr><td class="muted">locked</td><td>${esc(d.version)}</td><td class="muted">${fmtDate(d.lockedDate)}</td></tr>
     <tr><td class="muted">latest</td><td>${esc(d.latestVersion ?? "?")}</td><td class="muted">${fmtDate(d.latestDate)}</td></tr>
@@ -722,14 +867,14 @@ function tipHtml(d) {
 }
 
 const COLS = [
-  ["package", (d) => d.name], ["type", (d) => d.kind], ["locked", (d) => d.version], ["locked date", (d) => fmtDate(d.lockedDate)],
+  ["package", (d) => d.name], ["type", (d) => d.kind], ["direct", (d) => (d.direct == null ? "" : d.direct ? "yes" : "no")], ["locked", (d) => d.version], ["locked date", (d) => fmtDate(d.lockedDate)],
   ["age (days)", (d) => (ageDays(d) == null ? "" : Math.round(ageDays(d))), true],
   ["latest", (d) => d.latestVersion ?? ""], ["latest date", (d) => fmtDate(d.latestDate)],
   ["lag (days)", (d) => (isOutdated(d) && d.latestDate && d.lockedDate ? Math.round(lagDays(d)) : ""), true],
   ["up to date", (d) => (d.latestVersion ? (isOutdated(d) ? "no" : "yes") : "?")],
   ["note", (d) => d.note],
 ];
-let tableSort = { col: 4, dir: -1 };
+let tableSort = { col: 5, dir: -1 };
 function renderTable() {
   const rows = DEPS.slice().sort((a, b) => {
     const f = COLS[tableSort.col][1];
@@ -782,22 +927,32 @@ $("dlcsv").onclick = () => {
 /* ------------------------------------------------------------------ *
  * Input
  * ------------------------------------------------------------------ */
-function readFile(f) { f.text().then((t) => loadLockText(t, f.name)); }
+function readFiles(files) {
+  const list = [...files];
+  Promise.all(list.map((f) => f.text())).then((texts) => {
+    // manifest first, so the lock's status message comes last
+    const items = list.map((f, i) => ({ name: f.name, text: texts[i], toml: /\.toml$/i.test(f.name) || (!looksLikeLock(texts[i]) && looksLikeManifest(texts[i])) }));
+    for (const it of items.filter((x) => x.toml)) loadManifestText(it.text, it.name);
+    for (const it of items.filter((x) => !x.toml)) loadLockText(it.text, it.name);
+  });
+}
 const drop = $("drop");
 drop.onclick = () => $("file").click();
 drop.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } };
-$("file").onchange = (e) => e.target.files[0] && readFile(e.target.files[0]);
+$("file").onchange = (e) => e.target.files.length && readFiles(e.target.files);
 drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
 drop.ondragleave = () => drop.classList.remove("over");
-drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) readFile(f); };
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files.length) readFiles(e.dataTransfer.files); };
 document.addEventListener("paste", (e) => {
   const t = e.clipboardData?.getData("text");
-  if (t && /environments:/.test(t) && /packages:/.test(t) && !/input|textarea/i.test(document.activeElement?.tagName)) loadLockText(t, "pasted text");
+  if (!t || /input|textarea/i.test(document.activeElement?.tagName)) return;
+  if (looksLikeLock(t)) loadLockText(t, "pasted text");
+  else if (looksLikeManifest(t)) loadManifestText(t, "pasted manifest");
 });
 $("env").onchange = fillPlatforms;
 $("plat").onchange = buildMapTable;
 $("run").onclick = analyse;
-["q", "kind", "sort", "onlyOld"].forEach((id) => $(id).addEventListener("input", renderChart));
+["q", "kind", "dir", "sort", "onlyOld"].forEach((id) => $(id).addEventListener("input", renderChart));
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderChart);
 let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(renderChart, 150); });
 
@@ -833,7 +988,20 @@ packages:
   name: attrs
   version: 23.2.0
 `;
-$("demo").onclick = () => { loadLockText(DEMO, "demo lock file"); analyse(); };
+const DEMO_TOML = `[workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[dependencies]
+python = "3.9.*"
+numpy = "*"
+pandas = "*"
+requests = "*"
+
+[pypi-dependencies]
+flask = "*"
+`;
+$("demo").onclick = () => { loadManifestText(DEMO_TOML, "demo pixi.toml"); loadLockText(DEMO, "demo lock file"); analyse(); };
 </script>
 </body>
 </html>

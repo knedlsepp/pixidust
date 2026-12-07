@@ -17,8 +17,9 @@ Beispiele:
   python pixi_dust.py pixi.lock
   python pixi_dust.py pixi.lock -e dev -p linux-64 -o alter.png
   python pixi_dust.py pixi.lock --only-outdated --top 40 --csv alter.csv
+  python pixi_dust.py pixi.lock --manifest pixi.toml --direct-only
 
-Abhängigkeiten: pyyaml, requests, matplotlib, packaging
+Abhängigkeiten: pyyaml, requests, matplotlib, packaging (Python < 3.11 zusätzlich tomli)
 """
 from __future__ import annotations
 
@@ -62,6 +63,7 @@ class Dep:
     latest_version: str | None = None
     latest_date: datetime | None = None
     note: str = ""
+    direct: bool | None = None     # laut pixi.toml/pyproject.toml direkt deklariert (None = kein Manifest)
 
     @property
     def age_days(self) -> float | None:
@@ -278,6 +280,82 @@ def parse_lock(path: Path, env: str, plat: str | None) -> tuple[list[Dep], str]:
 
 
 # --------------------------------------------------------------------------- #
+# Manifest (pixi.toml / pyproject.toml): direkte Dependencies
+# --------------------------------------------------------------------------- #
+DEP_TABLES = ("dependencies", "pypi-dependencies", "host-dependencies",
+              "build-dependencies", "run-dependencies")
+
+
+def norm_name(n: str) -> str:
+    return re.sub(r"[-_.]+", "-", n.strip().lower())
+
+
+def pep508_name(s: str) -> str | None:
+    m = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", s)
+    return m.group(1) if m else None
+
+
+def _dep_names(table: dict) -> set[str]:
+    """Namen aus allen Dependency-Tabellen eines Features (inkl. target.<plattform>)."""
+    names = set()
+    for key in DEP_TABLES:
+        names |= {norm_name(n) for n in table.get(key, {}) or {}}
+    for tgt in (table.get("target") or {}).values():
+        for key in DEP_TABLES:
+            names |= {norm_name(n) for n in tgt.get(key, {}) or {}}
+    return names
+
+
+def parse_manifest(path: Path) -> tuple[dict[str, set[str]], dict[str, tuple[list[str], bool]]]:
+    """-> ({feature: {namen}}, {environment: (features, no_default_feature)})"""
+    try:
+        import tomllib
+    except ModuleNotFoundError:            # Python < 3.11
+        import tomli as tomllib
+    with open(path, "rb") as f:
+        data = tomllib.load(f)
+    pixi = data.get("tool", {}).get("pixi", {}) if path.name == "pyproject.toml" else data
+    features: dict[str, set[str]] = {"default": _dep_names(pixi) | _dep_names(pixi.get("package", {}))}
+    project = data.get("project", {}) if path.name == "pyproject.toml" else {}
+    features["default"] |= {norm_name(n) for n in map(pep508_name, project.get("dependencies", [])) if n}
+    groups = {**project.get("optional-dependencies", {}), **data.get("dependency-groups", {})}
+    for g, reqs in groups.items():
+        features.setdefault(g, set()).update(
+            norm_name(n) for n in (pep508_name(r) for r in reqs if isinstance(r, str)) if n)
+    for name, feat in (pixi.get("feature") or {}).items():
+        features.setdefault(name, set()).update(_dep_names(feat))
+    envs = {}
+    for name, e in (pixi.get("environments") or {}).items():
+        if isinstance(e, list):
+            envs[name] = (e, False)
+        else:
+            envs[name] = (e.get("features", []), bool(e.get("no-default-feature", False)))
+    return features, envs
+
+
+def direct_names(manifest, env: str) -> set[str]:
+    features, envs = manifest
+    if env in envs:
+        feats, no_default = envs[env]
+        use = ([] if no_default else ["default"]) + list(feats)
+    elif env == "default":
+        use = ["default"]
+    elif env in features:
+        use = ["default", env]
+    else:
+        use = list(features)
+    return set().union(*(features.get(f, set()) for f in use))
+
+
+def find_manifest(lockfile: Path) -> Path | None:
+    for name in ("pixi.toml", "pyproject.toml"):
+        p = lockfile.parent / name
+        if p.exists() and (name == "pixi.toml" or "[tool.pixi" in p.read_text(encoding="utf-8")):
+            return p
+    return None
+
+
+# --------------------------------------------------------------------------- #
 # Neueste Versionen nachschlagen
 # --------------------------------------------------------------------------- #
 def channel_latest_index(channel: str, subdir: str) -> dict[str, tuple[str, datetime | None]]:
@@ -464,6 +542,8 @@ def plot(deps: list[Dep], out: Path, title: str) -> None:
     for lbl, d in zip(ax.get_yticklabels(), reversed(rows)):
         if d.kind == "pypi":
             lbl.set_fontstyle("italic")
+        if d.direct:
+            lbl.set_fontweight("bold")
 
     # rechte Spalte: Alter + neueste Version
     right = ax.secondary_yaxis("right")
@@ -499,7 +579,8 @@ def plot(deps: list[Dep], out: Path, title: str) -> None:
     ages = sorted(d.age_days for d in rows)
     median = ages[len(ages) // 2]
     subtitle = (f"{n} Pakete · {len(outdated)} nicht aktuell · Median-Alter {fmt_age(median)} · "
-                f"älteste: {rows[0].name} ({fmt_age(rows[0].age_days)})   —  kursiv = PyPI")
+                f"älteste: {rows[0].name} ({fmt_age(rows[0].age_days)})   —  kursiv = PyPI"
+                + ("  ·  fett = direkte Dependency" if any(d.direct is not None for d in rows) else ""))
     fig.suptitle(title, x=0.01, ha="left", fontsize=13, color=INK, fontweight="bold")
     ax.set_title(subtitle, loc="left", fontsize=9, color=INK2, pad=26)
 
@@ -530,6 +611,11 @@ def main() -> None:
     ap.add_argument("--pypi-only", action="store_true")
     ap.add_argument("--conda-only", action="store_true")
     ap.add_argument("--refresh", action="store_true", help="Cache ignorieren")
+    ap.add_argument("-m", "--manifest", type=Path,
+                    help="pixi.toml oder pyproject.toml, um direkte von transitiven Dependencies zu "
+                         "unterscheiden (Standard: liegt neben der Lockdatei)")
+    ap.add_argument("--no-manifest", action="store_true", help="kein Manifest verwenden")
+    ap.add_argument("--direct-only", action="store_true", help="nur direkte Dependencies zeigen")
     ap.add_argument("--map", action="append", default=[], metavar="MIRROR=UPSTREAM",
                     help="Mirror-Channel einem Original zuordnen, z.B. "
                          "https://mirror.firma.at/conda/cf=conda-forge (mehrfach möglich)")
@@ -542,6 +628,17 @@ def main() -> None:
         CACHE_TTL = 0
 
     deps, plat = parse_lock(args.lockfile, args.env, args.platform)
+    manifest_path = None if args.no_manifest else (args.manifest or find_manifest(args.lockfile))
+    if manifest_path:
+        direct = direct_names(parse_manifest(manifest_path), args.env)
+        for d in deps:
+            d.direct = norm_name(d.name) in direct
+        print(f"Manifest: {manifest_path} · {sum(d.direct for d in deps)} direkte Dependencies",
+              file=sys.stderr)
+    elif args.direct_only:
+        sys.exit("--direct-only braucht eine pixi.toml/pyproject.toml (--manifest).")
+    if args.direct_only:
+        deps = [d for d in deps if d.direct]
     if args.pypi_only:
         deps = [d for d in deps if d.kind == "pypi"]
     if args.conda_only:
@@ -569,9 +666,12 @@ def main() -> None:
     print(f"\n{'Paket':32} {'Typ':5} {'gelockt':>14} {'vom':>10} {'Alter':>9}   {'neueste':>14} {'vom':>10}")
     for d in shown:
         ld = d.latest_date.strftime("%Y-%m-%d") if d.latest_date else "?"
-        print(f"{d.name[:32]:32} {d.kind:5} {d.version[:14]:>14} {d.locked_date:%Y-%m-%d} "
+        mark = "*" if d.direct else " "
+        print(f"{mark}{d.name[:31]:31} {d.kind:5} {d.version[:14]:>14} {d.locked_date:%Y-%m-%d} "
               f"{fmt_age(d.age_days):>9}   {(d.latest_version or '?')[:14]:>14} {ld:>10}"
               + ("" if d.outdated or not d.latest_version else "  ✓"))
+    if manifest_path:
+        print("* = direkte Dependency")
     unknown = [d for d in deps if not d.locked_date]
     if unknown:
         print(f"\nOhne Datum (nicht im Plot): " + ", ".join(f"{d.name} ({d.note or '?'})" for d in unknown))
@@ -579,10 +679,10 @@ def main() -> None:
     if args.csv:
         with open(args.csv, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
-            w.writerow(["name", "kind", "locked_version", "locked_date", "age_days",
+            w.writerow(["name", "kind", "direct", "locked_version", "locked_date", "age_days",
                         "latest_version", "latest_date", "lag_days", "outdated", "note"])
             for d in deps:
-                w.writerow([d.name, d.kind, d.version,
+                w.writerow([d.name, d.kind, "" if d.direct is None else d.direct, d.version,
                             d.locked_date.date().isoformat() if d.locked_date else "",
                             f"{d.age_days:.0f}" if d.age_days is not None else "",
                             d.latest_version or "",

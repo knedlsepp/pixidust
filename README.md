@@ -9,10 +9,12 @@ For every package, the web app shows when the locked version was released and wh
 ## Usage
 
 1. Open `index.html` (via GitHub Pages, by double-clicking it locally, or from any web server).
-2. Drag in your `pixi.lock`, pick it with the file dialog, or paste it with Ctrl+V.
+2. Drag in your `pixi.lock`, pick it with the file dialog, or paste it with Ctrl+V. Optionally add your `pixi.toml` (or `pyproject.toml`) the same way, to tell direct from transitive dependencies.
 3. Choose the environment and platform, then click **Analyze**.
 
-You can then search, filter by type (conda/PyPI), sort by age or lag, and show only outdated packages. The plot can be saved as SVG or PNG, the data as CSV.
+You can then search, filter by type (conda/PyPI) or by direct/transitive dependencies, sort by age or lag, and show only outdated packages. The plot can be saved as SVG or PNG, the data as CSV.
+
+With a manifest loaded, direct dependencies are shown in bold. Direct means declared in the manifest for the selected environment: the default feature plus the environment's features, including `[pypi-dependencies]`, `[target.*]` tables and, for a `pyproject.toml`, `[project.dependencies]`, optional dependencies and dependency groups. Everything else in the lock file is transitive.
 
 The lock file never leaves your browser. The app only sends package names to conda-forge or PyPI.
 
@@ -41,7 +43,10 @@ There is no build step. `index.html` is self-contained, with the libraries embed
 pip install pyyaml requests matplotlib packaging
 python pixi_dust.py pixi.lock -o age.png --csv age.csv
 python pixi_dust.py pixi.lock --map https://mirror.example.com/conda/cf=conda-forge --only-outdated
+python pixi_dust.py pixi.lock --manifest pixi.toml --direct-only
 ```
+
+If a `pixi.toml` (or a `pyproject.toml` with `[tool.pixi]`) sits next to the lock file, the script picks it up automatically and marks direct dependencies in bold, with `*` in the console and a `direct` column in the CSV. Use `--no-manifest` to turn that off. On Python < 3.11 it also needs `tomli`.
 
 ## Requirements
 
