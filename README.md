@@ -10,7 +10,7 @@ For every package, the web app shows when the locked version was released and wh
 
 1. Open `index.html` (via GitHub Pages, by double-clicking it locally, or from any web server).
 2. Drag in your `pixi.lock`, pick it with the file dialog, or paste it with Ctrl+V.
-3. Choose the environment and platform, then click **Analysieren** (Analyze).
+3. Choose the environment and platform, then click **Analyze**.
 
 You can then search, filter by type (conda/PyPI), sort by age or lag, and show only outdated packages. The plot can be saved as SVG or PNG, the data as CSV.
 
@@ -23,7 +23,7 @@ The lock file never leaves your browser. The app only sends package names to con
 | **conda** | `timestamp` from the pixi.lock, otherwise from the package history | sharded repodata (CEP 16) of the original channel (one small file per package) |
 | **PyPI** | `pypi.org/pypi/<name>/json` | same |
 
-**Mirrors:** If the lock file points to an internal mirror, the app still looks up the latest version in the original channel. Otherwise the mirror's stale state would count as "latest". The app guesses the original channel from the mirror URL, for example `…/conda-forge-remote` becomes conda-forge. You can adjust this under **Channel-Zuordnung** (channel mapping). Leaving it empty means the mirror is used for comparison.
+**Mirrors:** If the lock file points to an internal mirror, the app still looks up the latest version in the original channel. Otherwise the mirror's stale state would count as "latest". The app guesses the original channel from the mirror URL, for example `…/conda-forge-remote` becomes conda-forge. You can adjust this under **Channel mapping**. Leaving it empty means the mirror is used for comparison.
 
 "Latest" means the highest stable version in the channel, regardless of whether it fits your other pins. For Python that might be 3.15, even if the project deliberately uses 3.11.
 
