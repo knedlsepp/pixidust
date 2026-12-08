@@ -24,6 +24,9 @@
     --warn-bg: #fff6e5;
     --warn-ink: #7a5200;
     --accent: #257de0;
+    --sel: rgba(37, 125, 224, .22);
+    --sel2: rgba(37, 125, 224, .13);
+    --sel3: rgba(37, 125, 224, .06);
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -43,6 +46,9 @@
       --warn-bg: #2f2512;
       --warn-ink: #f0c36a;
       --accent: #338ced;
+      --sel: rgba(51, 140, 237, .34);
+      --sel2: rgba(51, 140, 237, .2);
+      --sel3: rgba(51, 140, 237, .09);
     }
   }
   * { box-sizing: border-box; }
@@ -165,6 +171,7 @@
         <span><em>italic</em> = PyPI</span>
         <span class="needs-manifest hidden"><b>bold</b> = direct dependency</span>
       </div>
+      <p class="hint" id="selinfo">Click a package to highlight its dependencies.</p>
       <div id="chartwrap"><svg id="chart" role="img" aria-label="Dependency age"></svg></div>
       <p class="hint" id="nodate"></p>
     </div>
@@ -386,6 +393,7 @@ function collectDeps() {
       }
       const s = splitConda(full);
       deps.push(mkDep({
+        requires: reqNames(e.depends, specName),
         name: e.name || s.name, version: String(e.version || s.version), kind, url,
         channel: normalizeChannel(s.channel), subdir: e.subdir || s.subdir,
         lockedDate: e.timestamp ? tsToMs(e.timestamp) : null,
@@ -393,14 +401,18 @@ function collectDeps() {
     } else if (kind === "pypi") {
       let name = e.name;
       if (!name) { const f = url.split("/").pop(); name = f.split("-")[0]; }
-      deps.push(mkDep({ name, version: String(e.version || "?"), kind, url }));
+      deps.push(mkDep({ name, version: String(e.version || "?"), kind, url,
+        requires: reqNames((e.requires_dist || []).filter((r) => !/extra\s*==/.test(String(r))), pep508Name) }));
     }
   }
   return deps;
 }
 
+const specName = (s) => String(s).trim().split(/[\s<>=!~]/)[0];
+const reqNames = (list, f) => [...new Set((list || []).map(f).filter(Boolean).map(normName))];
+
 function mkDep(o) {
-  return Object.assign({ channel: null, subdir: null, upstream: null, lockedDate: null, latestVersion: null, latestDate: null, latestAny: null, candidates: null, note: "", direct: null }, o);
+  return Object.assign({ channel: null, subdir: null, upstream: null, lockedDate: null, latestVersion: null, latestDate: null, latestAny: null, candidates: null, note: "", direct: null, requires: [] }, o);
 }
 function tsToMs(t) { let x = Number(t); if (!x) return null; if (x < 1e11) x *= 1000; return x; }
 
@@ -804,10 +816,31 @@ function renderTiles() {
 
 function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
 
+/* ------------------------------------------------------------------ *
+ * Click a package to highlight what it depends on
+ * ------------------------------------------------------------------ */
+let SELECTED = null;      // normalized name of the clicked package
+function depClosure(name) {
+  const byName = new Map(DEPS.map((d) => [normName(d.name), d]));
+  const level = new Map([[name, 0]]);
+  const queue = [name];
+  while (queue.length) {
+    const n = queue.shift(), d = byName.get(n);
+    for (const r of d?.requires || []) {
+      if (!level.has(r) && byName.has(r)) { level.set(r, level.get(n) + 1); queue.push(r); }
+    }
+  }
+  return level;          // name -> 0 (selected), 1 (requires directly), 2+ (transitively)
+}
+const requiredBy = (name) => DEPS.filter((d) => d.requires.includes(name));
+
 function renderChart() {
   const rows = visibleRows();
   const svg = $("chart");
-  const C = Object.fromEntries(["--text-primary", "--text-secondary", "--grid", "--connector", "--locked", "--latest", "--current", "--unknown", "--surface-1", "--row-hover"].map((n) => [n, cssVar(n)]));
+  const sel = SELECTED && DEPS.some((d) => normName(d.name) === SELECTED) ? depClosure(SELECTED) : null;
+  if (!sel) SELECTED = null;
+  renderSelInfo(sel);
+  const C = Object.fromEntries(["--text-primary", "--text-secondary", "--grid", "--connector", "--locked", "--latest", "--current", "--unknown", "--surface-1", "--row-hover", "--sel", "--sel2", "--sel3"].map((n) => [n, cssVar(n)]));
   const wrapW = $("chartwrap").clientWidth || 900;
   const W = Math.max(760, wrapW);
   const leftW = 210, rightW = 250, top = 30, rowH = 22, bottom = 26;
@@ -843,8 +876,10 @@ function renderChart() {
   rows.forEach((d, i) => {
     const Y = y(i), xl = x(d.lockedDate);
     const old = isOutdated(d);
-    out.push(`<g class="r" data-i="${i}">`);
-    out.push(`<rect class="hit" x="0" y="${Y - rowH / 2}" width="${W}" height="${rowH}" fill="transparent"/>`);
+    const lv = sel ? sel.get(normName(d.name)) : undefined;
+    const bg = lv === 0 ? C["--sel"] : lv === 1 ? C["--sel2"] : lv >= 2 ? C["--sel3"] : "transparent";
+    out.push(`<g class="r" data-i="${i}" style="cursor:pointer"${sel && lv === undefined ? ' opacity="0.28"' : ""}>`);
+    out.push(`<rect class="hit" x="0" y="${Y - rowH / 2}" width="${W}" height="${rowH}" fill="${bg}" data-bg="${bg}"/>`);
     const nm = d.name.length > 26 ? d.name.slice(0, 25) + "…" : d.name;
     out.push(`<text x="${leftW - 14}" y="${Y + 4}" text-anchor="end" font-size="12" fill="${C["--text-primary"]}"${d.kind === "pypi" ? ' font-style="italic"' : ""}${d.direct ? ' font-weight="650"' : ""}>${esc(nm)} <tspan fill="${C["--text-secondary"]}">${esc(d.version.length > 14 ? d.version.slice(0, 13) + "…" : d.version)}</tspan></text>`);
     if (old && d.latestDate) {
@@ -870,7 +905,14 @@ function renderChart() {
     const d = rows[+g.dataset.i];
     const hit = g.querySelector(".hit");
     g.addEventListener("mouseenter", () => { hit.setAttribute("fill", C["--row-hover"]); });
-    g.addEventListener("mouseleave", () => { hit.setAttribute("fill", "transparent"); tip.style.display = "none"; });
+    g.addEventListener("mouseleave", () => { hit.setAttribute("fill", hit.dataset.bg); tip.style.display = "none"; });
+    g.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const n = normName(d.name);
+      SELECTED = SELECTED === n ? null : n;
+      tip.style.display = "none";
+      renderChart();
+    });
     g.addEventListener("mousemove", (ev) => {
       tip.innerHTML = tipHtml(d);
       tip.style.display = "block";
@@ -896,7 +938,8 @@ function tipHtml(d) {
     ${old ? `<tr><td class="muted">lag</td><td colspan="2">${fmtAge(lagDays(d))}</td></tr>` : ""}
   </table>
   ${d.upstream && d.upstream !== d.channel ? `<div class="muted" style="margin-top:4px">compared against ${esc(d.upstream)}</div>` : ""}
-  ${d.note ? `<div class="muted" style="margin-top:4px">${esc(d.note)}</div>` : ""}`;
+  ${d.note ? `<div class="muted" style="margin-top:4px">${esc(d.note)}</div>` : ""}
+  <div class="muted" style="margin-top:4px">requires ${d.requires.filter((r) => DEPS.some((x) => normName(x.name) === r)).length} · required by ${requiredBy(normName(d.name)).length} · click to highlight</div>`;
 }
 
 const COLS = [
@@ -985,6 +1028,18 @@ document.addEventListener("paste", (e) => {
 $("env").onchange = fillPlatforms;
 $("plat").onchange = buildMapTable;
 $("run").onclick = analyse;
+function renderSelInfo(sel) {
+  const el = $("selinfo");
+  if (!sel) { el.textContent = "Click a package to highlight its dependencies."; return; }
+  const d = DEPS.find((x) => normName(x.name) === SELECTED);
+  const direct = [...sel.values()].filter((v) => v === 1).length, all = sel.size - 1;
+  const hidden = [...sel.keys()].filter((n) => !visibleRows().some((r) => normName(r.name) === n)).length;
+  el.innerHTML = `<b>${esc(d.name)}</b> depends on ${all} package${all === 1 ? "" : "s"} in this lock file: ${direct} directly (darker), ${all - direct} transitively (lighter)`
+    + `${hidden ? `, ${hidden} hidden by the current filters` : ""}. Click it again, or press Esc, to clear.`;
+}
+const clearSel = () => { if (SELECTED) { SELECTED = null; renderChart(); } };
+$("chart").addEventListener("click", clearSel);
+addEventListener("keydown", (e) => { if (e.key === "Escape") clearSel(); });
 $("bump").addEventListener("input", () => { if (!DEPS.length) return; applyBump(DEPS); $("latestlegend").textContent = BUMP_LABEL[$("bump").value]; render(); });
 ["q", "kind", "dir", "sort", "state"].forEach((id) => $(id).addEventListener("input", renderChart));
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderChart);
@@ -1010,14 +1065,29 @@ packages:
 - conda: https://conda.anaconda.org/conda-forge/linux-64/_libgcc_mutex-0.1-conda_forge.tar.bz2
   timestamp: 1578324546067
 - conda: https://conda.anaconda.org/conda-forge/linux-64/numpy-1.21.6-py39h18676bf_0.tar.bz2
+  depends:
+  - python >=3.9,<3.10.0a0
 - conda: https://conda.anaconda.org/conda-forge/noarch/requests-2.25.1-pyhd3deb0d_0.tar.bz2
+  depends:
+  - python >=3
 - conda: https://conda.anaconda.org/conda-forge/linux-64/openssl-1.1.1w-hd590300_0.conda
+  depends:
+  - _libgcc_mutex
 - conda: https://conda.anaconda.org/conda-forge/linux-64/python-3.9.18-h0755675_1_cpython.conda
+  depends:
+  - openssl >=1.1.1w,<1.1.2a
+  - tzdata
 - conda: https://conda.anaconda.org/conda-forge/linux-64/pandas-1.3.5-py39hde0f152_0.tar.bz2
+  depends:
+  - numpy >=1.19.5,<2.0a0
+  - python >=3.9,<3.10.0a0
 - conda: https://conda.anaconda.org/conda-forge/noarch/tzdata-2024a-h0c530f3_0.conda
 - pypi: https://files.pythonhosted.org/packages/flask-2.0.1-py3-none-any.whl
   name: flask
   version: 2.0.1
+  requires_dist:
+  - attrs>=19
+  - pytest ; extra == 'test'
 - pypi: https://files.pythonhosted.org/packages/attrs-23.2.0-py3-none-any.whl
   name: attrs
   version: 23.2.0
