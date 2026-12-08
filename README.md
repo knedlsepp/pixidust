@@ -14,7 +14,7 @@ How much dust has settled on your `pixi.lock`? For every package, pixi dust show
 
 You can search, filter by type (conda/PyPI) and by direct/transitive, sort by age or lag, show only outdated or only up-to-date packages (measured against the **Updates** level), and export the plot as SVG/PNG and the data as CSV.
 
-Click a package in the plot to highlight what it depends on, using the `depends` and `requires_dist` entries in the lock file: its own requirements darker, transitive ones lighter, everything else dimmed. Click it again or press Esc to clear. The tooltip also shows how many packages require it.
+Click a package in the plot to see how it is connected, using the `depends` and `requires_dist` entries in the lock file: what it depends on is highlighted in blue, what depends on it in purple (direct darker, transitive lighter), everything else is dimmed. Click it again or press Esc to clear.
 
 Your files never leave the browser. Only package names are sent to conda-forge and PyPI, so the browser needs to reach `conda.anaconda.org` and `pypi.org`.
 

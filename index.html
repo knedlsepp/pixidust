@@ -27,6 +27,8 @@
     --sel: rgba(37, 125, 224, .22);
     --sel2: rgba(37, 125, 224, .13);
     --sel3: rgba(37, 125, 224, .06);
+    --rev2: rgba(150, 70, 200, .2);
+    --rev3: rgba(150, 70, 200, .08);
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -49,6 +51,8 @@
       --sel: rgba(51, 140, 237, .34);
       --sel2: rgba(51, 140, 237, .2);
       --sel3: rgba(51, 140, 237, .09);
+      --rev2: rgba(180, 110, 235, .3);
+      --rev3: rgba(180, 110, 235, .12);
     }
   }
   * { box-sizing: border-box; }
@@ -820,13 +824,18 @@ function cssVar(n) { return getComputedStyle(document.documentElement).getProper
  * Click a package to highlight what it depends on
  * ------------------------------------------------------------------ */
 let SELECTED = null;      // normalized name of the clicked package
-function depClosure(name) {
+function depClosure(name, reverse = false) {
   const byName = new Map(DEPS.map((d) => [normName(d.name), d]));
+  const users = new Map();
+  if (reverse) for (const d of DEPS) for (const r of d.requires) {
+    if (!users.has(r)) users.set(r, []);
+    users.get(r).push(normName(d.name));
+  }
   const level = new Map([[name, 0]]);
   const queue = [name];
   while (queue.length) {
     const n = queue.shift(), d = byName.get(n);
-    for (const r of d?.requires || []) {
+    for (const r of reverse ? users.get(n) || [] : d?.requires || []) {
       if (!level.has(r) && byName.has(r)) { level.set(r, level.get(n) + 1); queue.push(r); }
     }
   }
@@ -838,9 +847,10 @@ function renderChart() {
   const rows = visibleRows();
   const svg = $("chart");
   const sel = SELECTED && DEPS.some((d) => normName(d.name) === SELECTED) ? depClosure(SELECTED) : null;
+  const rev = sel ? depClosure(SELECTED, true) : null;
   if (!sel) SELECTED = null;
-  renderSelInfo(sel);
-  const C = Object.fromEntries(["--text-primary", "--text-secondary", "--grid", "--connector", "--locked", "--latest", "--current", "--unknown", "--surface-1", "--row-hover", "--sel", "--sel2", "--sel3"].map((n) => [n, cssVar(n)]));
+  renderSelInfo(sel, rev);
+  const C = Object.fromEntries(["--text-primary", "--text-secondary", "--grid", "--connector", "--locked", "--latest", "--current", "--unknown", "--surface-1", "--row-hover", "--sel", "--sel2", "--sel3", "--rev2", "--rev3"].map((n) => [n, cssVar(n)]));
   const wrapW = $("chartwrap").clientWidth || 900;
   const W = Math.max(760, wrapW);
   const leftW = 210, rightW = 250, top = 30, rowH = 22, bottom = 26;
@@ -877,8 +887,10 @@ function renderChart() {
     const Y = y(i), xl = x(d.lockedDate);
     const old = isOutdated(d);
     const lv = sel ? sel.get(normName(d.name)) : undefined;
-    const bg = lv === 0 ? C["--sel"] : lv === 1 ? C["--sel2"] : lv >= 2 ? C["--sel3"] : "transparent";
-    out.push(`<g class="r" data-i="${i}" style="cursor:pointer"${sel && lv === undefined ? ' opacity="0.28"' : ""}>`);
+    const rl = lv === undefined && rev ? rev.get(normName(d.name)) : undefined;
+    const bg = lv === 0 ? C["--sel"] : lv === 1 ? C["--sel2"] : lv >= 2 ? C["--sel3"]
+      : rl === 1 ? C["--rev2"] : rl >= 2 ? C["--rev3"] : "transparent";
+    out.push(`<g class="r" data-i="${i}" style="cursor:pointer"${sel && lv === undefined && rl === undefined ? ' opacity="0.28"' : ""}>`);
     out.push(`<rect class="hit" x="0" y="${Y - rowH / 2}" width="${W}" height="${rowH}" fill="${bg}" data-bg="${bg}"/>`);
     const nm = d.name.length > 26 ? d.name.slice(0, 25) + "…" : d.name;
     out.push(`<text x="${leftW - 14}" y="${Y + 4}" text-anchor="end" font-size="12" fill="${C["--text-primary"]}"${d.kind === "pypi" ? ' font-style="italic"' : ""}${d.direct ? ' font-weight="650"' : ""}>${esc(nm)} <tspan fill="${C["--text-secondary"]}">${esc(d.version.length > 14 ? d.version.slice(0, 13) + "…" : d.version)}</tspan></text>`);
@@ -1028,14 +1040,17 @@ document.addEventListener("paste", (e) => {
 $("env").onchange = fillPlatforms;
 $("plat").onchange = buildMapTable;
 $("run").onclick = analyse;
-function renderSelInfo(sel) {
+function renderSelInfo(sel, rev) {
   const el = $("selinfo");
   if (!sel) { el.textContent = "Click a package to highlight its dependencies."; return; }
   const d = DEPS.find((x) => normName(x.name) === SELECTED);
   const direct = [...sel.values()].filter((v) => v === 1).length, all = sel.size - 1;
-  const hidden = [...sel.keys()].filter((n) => !visibleRows().some((r) => normName(r.name) === n)).length;
-  el.innerHTML = `<b>${esc(d.name)}</b> depends on ${all} package${all === 1 ? "" : "s"} in this lock file: ${direct} directly (darker), ${all - direct} transitively (lighter)`
-    + `${hidden ? `, ${hidden} hidden by the current filters` : ""}. Click it again, or press Esc, to clear.`;
+  const rDirect = [...rev.values()].filter((v) => v === 1).length, rAll = rev.size - 1;
+  const hidden = [...new Set([...sel.keys(), ...rev.keys()])].filter((n) => !visibleRows().some((r) => normName(r.name) === n)).length;
+  const sw = (v) => `<i style="display:inline-block;width:10px;height:10px;border-radius:2px;vertical-align:-1px;background:var(${v})"></i>`;
+  el.innerHTML = `${sw("--sel2")} <b>${esc(d.name)}</b> depends on ${all} package${all === 1 ? "" : "s"}: ${direct} directly, ${all - direct} transitively (lighter). `
+    + `${sw("--rev2")} ${rAll} package${rAll === 1 ? "" : "s"} depend${rAll === 1 ? "s" : ""} on it: ${rDirect} directly, ${rAll - rDirect} transitively (lighter)`
+    + `${hidden ? `. ${hidden} of them hidden by the current filters` : ""}. Click it again, or press Esc, to clear.`;
 }
 const clearSel = () => { if (SELECTED) { SELECTED = null; renderChart(); } };
 $("chart").addEventListener("click", clearSel);
