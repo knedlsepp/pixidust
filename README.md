@@ -12,7 +12,7 @@ How much dust has settled on your `pixi.lock`? For every package, pixi dust show
 2. Drop in your `pixi.lock` (or pick it, or paste it with Ctrl+V). Add your `pixi.toml` or `pyproject.toml` too, to tell direct from transitive dependencies.
 3. Choose the environment and platform, then click **Analyze**.
 
-You can search, filter by type (conda/PyPI) and by direct/transitive, sort by age or lag, show only outdated packages, and export the plot as SVG/PNG and the data as CSV.
+You can search, filter by type (conda/PyPI) and by direct/transitive, sort by age or lag, show only outdated or only up-to-date packages (measured against the **Updates** level), and export the plot as SVG/PNG and the data as CSV.
 
 Your files never leave the browser. Only package names are sent to conda-forge and PyPI, so the browser needs to reach `conda.anaconda.org` and `pypi.org`.
 

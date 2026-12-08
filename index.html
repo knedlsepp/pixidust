@@ -151,7 +151,7 @@
           <option value="lag">largest lag</option>
           <option value="name">Name</option>
         </select></label>
-        <label><input type="checkbox" id="onlyOld"> outdated only</label>
+        <label>Status <select id="state"><option value="">all</option><option value="outdated">outdated</option><option value="current">up to date</option></select></label>
         <span class="spacer"></span>
         <button id="dlsvg" type="button">SVG</button>
         <button id="dlpng" type="button">PNG</button>
@@ -766,12 +766,13 @@ function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&am
 function status(msg, err = false) { const s = $("status"); s.textContent = msg; s.classList.toggle("err", !!err); }
 
 function visibleRows() {
-  const q = $("q").value.trim().toLowerCase(), kind = $("kind").value, dir = $("dir").value, only = $("onlyOld").checked, sort = $("sort").value;
+  const q = $("q").value.trim().toLowerCase(), kind = $("kind").value, dir = $("dir").value, state = $("state").value, sort = $("sort").value;
   let rows = DEPS.filter((d) => d.lockedDate);
   if (q) rows = rows.filter((d) => d.name.toLowerCase().includes(q));
   if (kind) rows = rows.filter((d) => d.kind === kind);
   if (dir) rows = rows.filter((d) => d.direct === (dir === "direct"));
-  if (only) rows = rows.filter(isOutdated);
+  if (state === "outdated") rows = rows.filter(isOutdated);
+  if (state === "current") rows = rows.filter((d) => d.latestVersion != null && !isOutdated(d));
   const by = {
     date: (a, b) => a.lockedDate - b.lockedDate,
     lag: (a, b) => lagDays(b) - lagDays(a) || a.lockedDate - b.lockedDate,
@@ -985,7 +986,7 @@ $("env").onchange = fillPlatforms;
 $("plat").onchange = buildMapTable;
 $("run").onclick = analyse;
 $("bump").addEventListener("input", () => { if (!DEPS.length) return; applyBump(DEPS); $("latestlegend").textContent = BUMP_LABEL[$("bump").value]; render(); });
-["q", "kind", "dir", "sort", "onlyOld"].forEach((id) => $(id).addEventListener("input", renderChart));
+["q", "kind", "dir", "sort", "state"].forEach((id) => $(id).addEventListener("input", renderChart));
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderChart);
 let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(renderChart, 150); });
 
