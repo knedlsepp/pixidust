@@ -1,0 +1,37 @@
+{
+  "test": [
+    "hypothesis",
+    "numpy",
+    "pytest",
+    "pytest-cov",
+    "python"
+  ],
+  "docs": [
+    "myst-parser",
+    "sphinx"
+  ],
+  "gpu": [
+    "cuda-version",
+    "hypothesis",
+    "numpy",
+    "pytest",
+    "pytest-cov",
+    "python",
+    "pytorch"
+  ],
+  "all": [
+    "cuda-version",
+    "hypothesis",
+    "myst-parser",
+    "numpy",
+    "pytest",
+    "pytest-cov",
+    "python",
+    "pytorch",
+    "sphinx"
+  ],
+  "default": [
+    "numpy",
+    "python"
+  ]
+}

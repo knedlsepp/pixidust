@@ -1,0 +1,16 @@
+{
+  "default": [
+    "python"
+  ],
+  "test": [
+    "pytest",
+    "python"
+  ],
+  "lint": [
+    "ruff"
+  ],
+  "py311": [
+    "pytest",
+    "python"
+  ]
+}

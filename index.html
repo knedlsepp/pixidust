@@ -478,14 +478,19 @@ const inlineKeys = (v) => {
 const pep508Name = (s) => (String(s).match(/^\s*([A-Za-z0-9][A-Za-z0-9._-]*)/) || [])[1];
 const DEP_TABLES = new Set(["dependencies", "pypi-dependencies", "host-dependencies", "build-dependencies", "run-dependencies"]);
 
-/** Feature and dependency name for a key path inside a pixi manifest, or null. */
-function depFeature(p) {
+/**
+ * Splits a full key path into [feature, path below the dependency table], or null if it is not
+ * inside one. "feature.test.target.linux-64.dependencies.numpy.version" -> ["test", ["numpy", "version"]]
+ */
+function depPath(p) {
   let feature = "default";
   if (p[0] === "feature" && p.length > 2) { feature = p[1]; p = p.slice(2); }
   else if (p[0] === "package") p = p.slice(1);
   if (p[0] === "target" && p.length > 2) p = p.slice(2);
-  return p.length === 1 && DEP_TABLES.has(p[0]) ? feature : null;
+  return DEP_TABLES.has(p[0]) ? [feature, p.slice(1)] : null;
 }
+// Top-level strings of an array, skipping inline tables like { include-group = "x" }.
+const arrayStrings = (v) => { v = v.trim(); return v.startsWith("[") ? splitTop(v.slice(1, -1), ",").flatMap((x) => (/^\s*["']/.test(x) ? strings(x) : [])) : []; };
 
 function parseManifest(text) {
   const features = {}, envs = {};
@@ -498,9 +503,9 @@ function parseManifest(text) {
     if (kv.length < 2) continue;
     const full = header.concat(keyPath(kv[0])), val = kv[1].trim();
     // pyproject.toml: [project] dependencies, optional-dependencies, [dependency-groups]
-    if (full[0] === "project" && full[1] === "dependencies" && full.length === 2) { add("default", strings(val).map(pep508Name)); continue; }
+    if (full[0] === "project" && full[1] === "dependencies" && full.length === 2) { add("default", arrayStrings(val).map(pep508Name)); continue; }
     if ((full[0] === "project" && full[1] === "optional-dependencies" && full.length === 3) || (full[0] === "dependency-groups" && full.length === 2)) {
-      add(full.at(-1), strings(val).map(pep508Name)); continue;
+      add(full.at(-1), arrayStrings(val).map(pep508Name)); continue;
     }
     const p = full[0] === "tool" && full[1] === "pixi" ? full.slice(2) : full;
     if (p[0] === "environments" && p.length >= 2) {
@@ -516,10 +521,10 @@ function parseManifest(text) {
       else if (p[2] === "no-default-feature") e.noDefault = val === "true";
       continue;
     }
-    let f = depFeature(p.slice(0, -1));
-    if (f) { add(f, [p.at(-1)]); continue; }
-    f = depFeature(p);
-    if (f) add(f, inlineKeys(val));
+    const dp = depPath(p);
+    if (!dp) continue;
+    const [f, below] = dp;
+    add(f, below.length ? [below[0]] : inlineKeys(val));   // `numpy = "*"`, `numpy.version = "*"` or `dependencies = { numpy = "*" }`
   }
   return { features, envs };
 }

@@ -30,3 +30,11 @@ Your files never leave the browser. Only package names are sent to conda-forge a
 - **Mirrors:** if the lock file points to a mirror, the latest version is still looked up in the original channel, guessed from the mirror URL (e.g. `…/conda-forge-remote` → conda-forge). Adjust it under **Channel mapping**; leave it empty to compare against the mirror.
 
 `index.html` is self-contained with no build step. Embedded libraries: [js-yaml](https://github.com/nodeca/js-yaml) 4.1.0 (MIT), [fzstd](https://github.com/101arrowz/fzstd) 0.1.1 (MIT), [@msgpack/msgpack](https://github.com/msgpack/msgpack-javascript) 3.1.3 (ISC).
+
+## Development
+
+There is no build step. The tests check the `pixi.toml`/`pyproject.toml` reader against the fixtures in `tests/fixtures/` and need only Node 18 or newer:
+
+```bash
+node --test
+```

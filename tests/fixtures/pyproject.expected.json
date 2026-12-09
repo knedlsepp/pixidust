@@ -1,0 +1,22 @@
+{
+  "default": [
+    "python",
+    "requests",
+    "rich",
+    "x"
+  ],
+  "test": [
+    "pytest",
+    "python",
+    "requests",
+    "rich",
+    "x"
+  ],
+  "dev": [
+    "python",
+    "requests",
+    "rich",
+    "ruff",
+    "x"
+  ]
+}
